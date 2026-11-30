@@ -29,7 +29,7 @@
     </section>
     <section class="panel" aria-labelledby="common-omeka-heading">
       <div class="section-heading"><h2 id="common-omeka-heading">Common Omeka Database</h2><span id="common-omeka-status" class="status" role="status">Not connected</span></div>
-      <p class="hint">Read-only access to the shared Artificial Inquiries database through the secure Vercel proxy. This does not change the local Omeka connection above.</p>
+      <p class="hint">Test read access to the shared Artificial Inquiries database through the Vercel proxy.</p>
       <div class="actions"><button type="button" id="test-common-omeka" class="secondary">Test common database</button></div>
       <p id="common-omeka-message" class="hint" role="status" aria-live="polite">Common exercises have not been loaded.</p>
       <ul id="common-exercise-list" class="common-exercise-list" hidden></ul>
@@ -74,8 +74,31 @@
     </section>
     <section aria-labelledby="exercises-heading">
       <div class="section-heading"><div><p class="eyebrow">Local Omeka exercises</p><h2 id="exercises-heading">Exercise Configuration</h2></div><div class="actions"><button id="load-exercises" class="secondary">Load Exercises</button><button id="refresh-exercises" class="secondary">Refresh</button><button id="add-exercise">+ Add Exercise</button></div></div>
-      <p class="hint">Exercise CRUD uses only the configured local Omeka API keys. The common database proxy remains read-only.</p>
+      <p class="hint">Exercise CRUD uses only the configured local Omeka API keys.</p>
       <p id="exercise-count" class="hint">Configure local Omeka, then load exercises.</p><div id="exercises" class="task-grid"></div>
+    </section>
+    <section class="panel" aria-labelledby="exercise2b-k0-heading">
+      <h2 id="exercise2b-k0-heading"><span lang="fr">Exercice 2.b</span> — All the Things You Could Do</h2>
+      <p><span lang="fr">Identifiant</span> / Identifier: <strong>K0</strong></p>
+      <p class="hint"><span lang="fr">La base Omeka commune exige un compte GitHub autorisé pour l’enregistrement.</span> / Saving to common Omeka requires an authorized GitHub account.</p>
+      <div class="form-grid">
+        <label lang="fr" for="exercise2b-k0-title-fr">Titre de la tâche — Français
+          <input id="exercise2b-k0-title-fr" type="text" lang="fr" required>
+        </label>
+        <label for="exercise2b-k0-title-en">Task title — English
+          <input id="exercise2b-k0-title-en" type="text" lang="en" required>
+        </label>
+        <label lang="fr" for="exercise2b-k0-description-fr">Description — Français
+          <textarea id="exercise2b-k0-description-fr" rows="3" lang="fr" required></textarea>
+        </label>
+        <label for="exercise2b-k0-description-en">Description — English
+          <textarea id="exercise2b-k0-description-en" rows="3" lang="en" required></textarea>
+        </label>
+      </div>
+      <div class="actions auth-actions">
+        <button type="button" id="save-exercise2b-k0"><span lang="fr">Enregistrer K0</span> / Save K0</button>
+      </div>
+      <p id="exercise2b-k0-status" class="hint" role="status" aria-live="polite"></p>
     </section>
     <details class="panel"><summary>Authentication information</summary><p>Omeka API Keys authenticate API requests using the permissions of the key owner. Local prototype provides anonymous access to public Omeka resources; switch to API Keys to create, edit or delete.</p><p>GitHub, Google, and CAS identify external users independently and do not replace Omeka credentials.</p></details>
     <section class="panel" aria-labelledby="auth-methods-heading"><h2 id="auth-methods-heading">Authentication methods</h2><ul><li>Local Omeka / Guest: Functional</li><li>GitHub OAuth: Functional</li><li>Google OAuth: Functional</li><li>CAS Paris 8: Available when configured</li></ul><p class="hint">Guest must allow your user role to log in via API and allow this page’s origin through CORS. External authentication uses restricted Vercel endpoints where server-side validation is required.</p></section>

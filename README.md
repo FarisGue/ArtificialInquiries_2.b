@@ -7,8 +7,20 @@ Current application: https://FarisGue.github.io/ArtificialInquiries_2.b/
 - Omeka Guest authentication provides an independent local user session.
 - Omeka API identity and credential keys authorize local Task and Exercise CRUD.
 - GitHub OAuth and Google OAuth identify external users. Their client secrets exist only in Vercel environment variables; Vercel functions perform token exchange.
-- The common Omeka database is available through a strictly read-only Vercel proxy. It is never used for writes.
+- The Vercel proxy serves common Omeka reads and supports writes to `items` for authorized GitHub accounts. The local Omeka CRUD has separate configuration.
 - CAS Paris 8 authentication uses the university's official CAS endpoint and a restricted server-side ticket validator.
+
+### Common Omeka proxy configuration
+
+Set these server-side variables in the Vercel project that serves `api/omeka-proxy.js`, then redeploy that project.
+
+| Variable | Purpose |
+| --- | --- |
+| `OMEKA_KEY_IDENTITY` | Identity for the Omeka API key used by the proxy. |
+| `OMEKA_KEY_CREDENTIAL` | Credential for that Omeka API key. |
+| `OMEKA_WRITE_GITHUB_USER_IDS` | Comma-separated numeric GitHub user IDs allowed to create common Omeka items. |
+
+Use an Omeka account with the permissions needed to create items. Enter the two Omeka secrets in Vercel only. The proxy verifies the existing GitHub access token before any write. Participant, survey, and Exercise 2.b task operations use the common proxy independently of the local Omeka form. Common reads work without the write variables.
 
 ### CAS Paris 8 configuration
 

@@ -27,7 +27,6 @@ const CAS_AUTHENTICATED_KEY = 'cas_authenticated';
 const CAS_USER_KEY = 'cas_user';
 const CAS_ATTRIBUTES_KEY = 'cas_attributes';
 const COMMON_OMEKA_PROXY = 'https://artificialinquiries-2b.vercel.app/api/omeka-proxy';
-const COMMON_EXERCISE_CLASS_ID = 134;
 const COMMON_OMEKA_RESOURCES = new Set(['items', 'resource_classes', 'properties', 'resource_templates', 'vocabularies']);
 const OMEKA_CRUD_CONFIG_MESSAGE = 'Omeka configuration required. Please configure the Omeka base URL and API keys before creating or modifying tasks.';
 const EXERCISE_CRUD_CONFIG_MESSAGE = 'Omeka configuration required. Please configure the Omeka base URL and API keys before creating or modifying exercises.';
@@ -203,26 +202,105 @@ function restoreCasSession() {
   } catch { logoutCas(); }
 }
 
-async function fetchCommonOmeka(resource, params = {}) {
+function getAuthenticatedParticipantIdentity() {
+  // 1. GitHub
+  try {
+    const githubUser = JSON.parse(
+      sessionStorage.getItem(GITHUB_USER_KEY) || 'null'
+    );
+
+    if (githubUser?.login) {
+      return {
+        account: githubUser.login,
+        service: 'GitHub',
+        displayName: githubUser.name || githubUser.login
+      };
+    }
+  } catch {
+    // Ignore invalid GitHub session data.
+  }
+
+  // 2. Google
+  try {
+    const googleUser = JSON.parse(
+      sessionStorage.getItem(GOOGLE_USER_KEY) || 'null'
+    );
+
+    if (googleUser?.email) {
+      return {
+        account: googleUser.email,
+        service: 'Google',
+        displayName: googleUser.name || googleUser.email
+      };
+    }
+  } catch {
+    // Ignore invalid Google session data.
+  }
+
+  // 3. CAS Paris 8
+  try {
+    const authenticated =
+      sessionStorage.getItem(CAS_AUTHENTICATED_KEY) === 'true';
+
+    const casUser = sessionStorage.getItem(CAS_USER_KEY);
+
+    if (authenticated && casUser) {
+      return {
+        account: casUser,
+        service: 'CAS paris 8',
+        displayName: casUser
+      };
+    }
+  } catch {
+    // Ignore invalid CAS session data.
+  }
+
+  return null;
+}
+
+async function commonOmekaRequest(resource, { method = 'GET', params = {}, body } = {}) {
   if (!COMMON_OMEKA_RESOURCES.has(resource)) throw new Error('Unsupported common Omeka resource.');
+  const writing = method === 'POST';
+  if (method !== 'GET' && !writing) throw new Error('Unsupported common Omeka method.');
+  if (writing && resource !== 'items') throw new Error('Only items can be created in common Omeka.');
   const url = new URL(COMMON_OMEKA_PROXY);
   url.searchParams.set('resource', resource);
+
+  const headers = { Accept: 'application/ld+json' };
+  if (writing) {
+    const token = sessionStorage.getItem(GITHUB_TOKEN_KEY);
+    if (!token) throw new Error('Sign in with GitHub to write to the common Omeka database.');
+    headers.Authorization = `Bearer ${token}`;
+    headers['Content-Type'] = 'application/json';
+  }
   for (const [name, value] of Object.entries(params)) {
-    if (['resource', 'key_identity', 'key_credential'].includes(name) || value === undefined || value === null) continue;
+    if (writing || ['resource', 'key_identity', 'key_credential'].includes(name.toLowerCase()) || value === undefined || value === null) continue;
     if (Array.isArray(value)) value.forEach(entry => url.searchParams.append(name, String(entry)));
     else url.searchParams.set(name, String(value));
   }
   const response = await fetch(url, {
-    method: 'GET',
-    headers: { Accept: 'application/ld+json' },
+    method,
+    headers,
+    body: writing ? JSON.stringify(body) : undefined,
     cache: 'no-store',
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
+    redirect: 'error',
   });
-  if (!response.ok) throw new Error(`Common Omeka request failed (HTTP ${response.status}).`);
+  if (!response.ok) {
+    if (writing && response.status === 401) throw new Error('Sign in again with GitHub to write to the common Omeka database.');
+    if (writing && response.status === 403) throw new Error('This GitHub account is not authorized to write to the common Omeka database.');
+    if (writing && response.status === 503) throw new Error('Common Omeka writes are not configured on Vercel.');
+    throw new Error(`Common Omeka request failed (HTTP ${response.status}).`);
+  }
   const data = await response.json();
-  if (!Array.isArray(data)) throw new Error('The common Omeka database returned an unexpected response.');
+  if (writing ? !data || typeof data !== 'object' || Array.isArray(data) : !Array.isArray(data)) {
+    throw new Error('The common Omeka database returned an unexpected response.');
+  }
   return data;
+}
+function fetchCommonOmeka(resource, params = {}) {
+  return commonOmekaRequest(resource, { params });
 }
 function renderCommonExercises(exercises) {
   const list = $('common-exercise-list');
@@ -240,7 +318,10 @@ async function testCommonOmeka() {
   $('common-omeka-status').textContent = 'Connecting...';
   $('common-omeka-status').dataset.state = 'connecting';
   try {
-    const exercises = await fetchCommonOmeka('items', { resource_class_id: COMMON_EXERCISE_CLASS_ID, per_page: 100 });
+    const { classes: commonClasses } = await discover({ forTasks: false });
+    const classId = commonClasses.get('artinq:Exercice');
+    if (!classId) throw new Error('The artinq:Exercice class was not found in Omeka.');
+    const exercises = await allCommonOmeka('items', { resource_class_id: classId });
     renderCommonExercises(exercises);
     $('common-omeka-status').textContent = 'Connected';
     $('common-omeka-status').dataset.state = 'connected';
@@ -519,8 +600,8 @@ function saveConfig() {
   catch { throw new Error('Browser storage is unavailable. Settings work for this session but could not be saved.'); }
   showMessage('Configuration saved in this browser.', 'success');
 }
-function requireKeys() {
-  if (config?.mode !== 'keys' || !config.identity || !config.credential) throw new Error('Choose Omeka API Keys and enter both keys to create, update or delete tasks.');
+function requireKeys(message = 'Choose Omeka API Keys and enter both keys to create, update or delete tasks.') {
+  if (config?.mode !== 'keys' || !config.identity || !config.credential) throw new Error(message);
 }
 function requireOmekaCrudConfig() {
   requireCrudConfig(OMEKA_CRUD_CONFIG_MESSAGE);
@@ -643,22 +724,255 @@ async function get(path, params = {}) {
   // Authenticated reads are essential before editing, to retain private metadata.
   return hasKeys ? request(path, { params, authenticated: true }) : publicResult;
 }
-async function all(path, params = {}) {
+async function all(path, params = {}, read = get) {
   const result = [];
   for (let page = 1; ; page++) {
-    const batch = await get(path, { ...params, per_page: 100, page });
+    const batch = await read(path, { ...params, per_page: 100, page });
     if (!Array.isArray(batch)) throw new Error(`Unexpected response for ${path}: expected a list.`);
     result.push(...batch);
     if (!batch.length) return result;
   }
 }
-async function discover() {
-  const [props, types] = await Promise.all([all('properties'), all('resource_classes')]);
-  properties = new Map(props.map(p => [p['o:term'], p['o:id']]));
-  classes = new Map(types.map(c => [c['o:term'], c['o:id']]));
+function allCommonOmeka(path, params = {}) {
+  return all(path, params, fetchCommonOmeka);
+}
+async function discover({ forTasks = true } = {}) {
+  const list = forTasks ? all : allCommonOmeka;
+  const [props, types] = await Promise.all([list('properties'), list('resource_classes')]);
+  const metadata = {
+    properties: new Map(props.map(p => [p['o:term'], p['o:id']])),
+    classes: new Map(types.map(c => [c['o:term'], c['o:id']])),
+  };
+  if (!forTasks) return metadata;
+  properties = metadata.properties;
+  classes = metadata.classes;
   const missing = [...literals, ...Object.keys(relations)].map(term).filter(t => !properties.has(t));
   if (missing.length) throw new Error(`Missing vocabulary properties: ${missing.join(', ')}. Import the artinq vocabulary in Omeka.`);
   if (!classes.has('artinq:Task')) throw new Error('The artinq:Task class was not found. Import the project vocabulary in Omeka.');
+}
+async function getParticipantMetadata() {
+  const classTerm = 'artinq:Participant';
+  const accountTerm = 'foaf:account';
+  const serviceTerm = 'foaf:accountServiceHomepage';
+
+  const metadata = await discover({ forTasks: false });
+
+  const classId = metadata.classes.get(classTerm);
+  const accountPropertyId = metadata.properties.get(accountTerm);
+  const servicePropertyId = metadata.properties.get(serviceTerm);
+  if (!classId) throw new Error('The artinq:Participant class was not found in Omeka.');
+  if (!accountPropertyId) throw new Error('The foaf:account property was not found in Omeka.');
+  if (!servicePropertyId) throw new Error('The foaf:accountServiceHomepage property was not found in Omeka.');
+  return { classId, properties: metadata.properties };
+}
+async function findAuthenticatedParticipant(identity = getAuthenticatedParticipantIdentity(), metadata) {
+  if (!identity) return null;
+
+  const { classId } = metadata ?? await getParticipantMetadata();
+  const participants = await allCommonOmeka('items', { resource_class_id: classId });
+  return participants.find(item =>
+    item['foaf:account']?.some(value => (value['@value'] ?? value['@id']) === identity.account) &&
+    item['foaf:accountServiceHomepage']?.some(value => (value['@value'] ?? value['@id']) === identity.service)
+  ) ?? null;
+}
+const omekaOperations = new Map();
+async function serializeOmekaOperation(lockName, operation) {
+  // Serialize the full lookup and creation across tabs when Web Locks is available.
+  const locks = globalThis.navigator?.locks;
+  if (locks) return locks.request(lockName, operation);
+
+  const previous = omekaOperations.get(lockName) ?? Promise.resolve();
+  const pending = previous.then(operation, operation);
+  omekaOperations.set(lockName, pending);
+  try { return await pending; }
+  finally { if (omekaOperations.get(lockName) === pending) omekaOperations.delete(lockName); }
+}
+async function ensureAuthenticatedParticipant() {
+  const identity = getAuthenticatedParticipantIdentity();
+  if (!identity) return null;
+
+  const lockName = `artinq:participant:${COMMON_OMEKA_PROXY}`;
+  const checkContext = () => {
+    const current = getAuthenticatedParticipantIdentity();
+    if (current?.account !== identity.account || current?.service !== identity.service) {
+      throw new Error('The authenticated identity changed during the Participant lookup.');
+    }
+  };
+  const findOrCreate = async () => {
+    checkContext();
+    const metadata = await getParticipantMetadata();
+    checkContext();
+    const existing = await findAuthenticatedParticipant(identity, metadata);
+    checkContext();
+    if (existing) return existing;
+
+    if (!metadata.properties.get('dcterms:title')) throw new Error('The dcterms:title property was not found in Omeka.');
+
+    const label = 'Artificial Inquiries – Participant commun';
+    const template = (await allCommonOmeka('resource_templates')).find(item => item['o:label'] === label);
+    if (!template?.['o:id']) throw new Error(`Resource template “${label}” was not found in Omeka.`);
+    checkContext();
+
+    const literal = (term, value) => [{ type: 'literal', property_id: metadata.properties.get(term), '@value': value }];
+    return commonOmekaRequest('items', { method: 'POST', body: {
+      'o:resource_class': { 'o:id': metadata.classId },
+      'o:resource_template': { 'o:id': template['o:id'] },
+      'o:is_public': true,
+      'dcterms:title': literal('dcterms:title', `${identity.account} - ${identity.service}`),
+      'foaf:account': literal('foaf:account', identity.account),
+      'foaf:accountServiceHomepage': literal('foaf:accountServiceHomepage', identity.service),
+    } });
+  };
+
+  return serializeOmekaOperation(lockName, findOrCreate);
+}
+async function ensureCurrentSurvey() {
+  const identity = getAuthenticatedParticipantIdentity();
+  const participant = await ensureAuthenticatedParticipant();
+  if (!participant) return null;
+  const participantId = participant['o:id'];
+  if (!participantId) throw new Error('The Participant item has no Omeka ID.');
+
+  const today = new Date();
+  const year = String(today.getFullYear()).padStart(4, '0');
+  const month = String(today.getMonth() + 1).padStart(2, '0');
+  const day = String(today.getDate()).padStart(2, '0');
+  const date = `${year}-${month}-${day}`;
+  const lockName = `artinq:survey:${COMMON_OMEKA_PROXY}:${participantId}:${date}`;
+  const checkContext = () => {
+    const current = getAuthenticatedParticipantIdentity();
+    if (!identity || current?.account !== identity.account || current?.service !== identity.service) {
+      throw new Error('The authenticated identity changed during the survey lookup.');
+    }
+  };
+
+  return serializeOmekaOperation(lockName, async () => {
+    checkContext();
+    const metadata = await discover({ forTasks: false });
+    const classId = metadata.classes.get('artinq:Enquete');
+    if (!classId) throw new Error('The artinq:Enquete class was not found in Omeka.');
+    for (const term of ['dcterms:title', 'artinq:date', 'artinq:hasParticipant']) {
+      if (!metadata.properties.get(term)) throw new Error(`The ${term} property was not found in Omeka.`);
+    }
+
+    checkContext();
+    const label = 'Artificial Inquiries – Enquête';
+    const template = (await allCommonOmeka('resource_templates')).find(item => item['o:label'] === label);
+    if (!template?.['o:id']) throw new Error(`Resource template “${label}” was not found in Omeka.`);
+
+    checkContext();
+    const surveys = await allCommonOmeka('items', { resource_class_id: classId });
+    const existing = surveys.find(item =>
+      item['artinq:hasParticipant']?.some(value => String(value.value_resource_id) === String(participantId)) &&
+      item['artinq:date']?.some(value => value['@value'] === date)
+    );
+    checkContext();
+    if (existing) return existing;
+
+    const literal = (term, value) => [{ type: 'literal', property_id: metadata.properties.get(term), '@value': value }];
+    return commonOmekaRequest('items', { method: 'POST', body: {
+      'o:resource_class': { 'o:id': classId },
+      'o:resource_template': { 'o:id': template['o:id'] },
+      'o:is_public': true,
+      'dcterms:title': literal('dcterms:title', `Enquête faite par ${identity.account} le ${day}-${month}-${year}`),
+      'artinq:date': literal('artinq:date', date),
+      'artinq:hasParticipant': [{
+        type: 'resource:item',
+        property_id: metadata.properties.get('artinq:hasParticipant'),
+        value_resource_id: participantId,
+      }],
+    } });
+  });
+}
+async function findExercise2b() {
+  const classTerm = 'artinq:Exercice';
+  const titleTerm = 'dcterms:title';
+  const metadata = await discover({ forTasks: false });
+
+  const classId = metadata.classes.get(classTerm);
+  if (!classId) throw new Error('The artinq:Exercice class was not found in Omeka.');
+  if (!metadata.properties.get(titleTerm)) throw new Error('The dcterms:title property was not found in Omeka.');
+
+  const items = await allCommonOmeka('items', { resource_class_id: classId });
+  const exercise = items.find(item => item[titleTerm]?.some(value => value['@value'] === 'Exercice 2.b'));
+  if (!exercise) throw new Error('Exercise 2.b was not found in Omeka.');
+  return exercise;
+}
+const exercise2bTaskIdentifiers = new Set([
+  'K0', 'M4', 'M7', 'M0', 'J6', 'Z6', 'C3', 'L4',
+  'K4', 'H3', 'G4', 'T4', 'T1', 'B1', 'H6', 'G2',
+  'T2', 'N3', 'J3', 'I8', 'Z4', 'I6', 'C5', 'B2',
+  'F9', 'U9', 'I9', 'K9', 'A1', 'F5', 'P3', 'O6',
+]);
+async function createExercise2bTask(taskData) {
+  if (!taskData || typeof taskData !== 'object') throw new Error('Exercise 2.b task data is required.');
+  const { identifier, titleFr, titleEn, descriptionFr, descriptionEn } = taskData;
+  if (!exercise2bTaskIdentifiers.has(identifier)) throw new Error('An official Exercise 2.b task identifier is required.');
+  for (const [field, value] of Object.entries({ titleFr, titleEn, descriptionFr, descriptionEn })) {
+    if (typeof value !== 'string' || !value.trim()) throw new Error(`Exercise 2.b task ${field} is required.`);
+  }
+
+  const identity = getAuthenticatedParticipantIdentity();
+  const checkContext = () => {
+    const current = getAuthenticatedParticipantIdentity();
+    if (current?.account !== identity?.account || current?.service !== identity?.service) {
+      throw new Error('The authenticated identity changed during Exercise 2.b task creation.');
+    }
+  };
+  const survey = await ensureCurrentSurvey();
+  if (!survey) throw new Error('A current survey is required to create an Exercise 2.b task.');
+  const surveyId = survey['o:id'];
+  if (!surveyId) throw new Error('The current survey item has no Omeka ID.');
+  checkContext();
+  const exercise = await findExercise2b();
+  const exerciseId = exercise['o:id'];
+  if (!exerciseId) throw new Error('The Exercise 2.b item has no Omeka ID.');
+  checkContext();
+
+  const lockName = `artinq:exercise-2b-task:${COMMON_OMEKA_PROXY}:${surveyId}:${exerciseId}:${identifier}`;
+  return serializeOmekaOperation(lockName, async () => {
+    checkContext();
+    const metadata = await discover({ forTasks: false });
+    const classId = metadata.classes.get('artinq:Tache');
+    if (!classId) throw new Error('The artinq:Tache class was not found in Omeka.');
+    for (const term of ['dcterms:title', 'dcterms:description', 'artinq:nom', 'dcterms:identifier', 'artinq:porteSur', 'dcterms:isPartOf']) {
+      if (!metadata.properties.get(term)) throw new Error(`The ${term} property was not found in Omeka.`);
+    }
+
+    checkContext();
+    const label = 'Artificial Inquiries – Tâche – Imene';
+    const template = (await allCommonOmeka('resource_templates')).find(item => item['o:label'] === label);
+    if (!template?.['o:id']) throw new Error(`Resource template “${label}” was not found in Omeka.`);
+
+    checkContext();
+    const items = await allCommonOmeka('items', { resource_class_id: classId });
+    const linksTo = (item, term, id) => item[term]?.some(value => String(value.value_resource_id) === String(id));
+    const duplicate = items.some(item =>
+      item['dcterms:identifier']?.some(value => value['@value'] === identifier) &&
+      linksTo(item, 'artinq:porteSur', exerciseId) && linksTo(item, 'dcterms:isPartOf', surveyId)
+    );
+    checkContext();
+    if (duplicate) throw new Error(`Exercise 2.b task ${identifier} already exists for the current survey.`);
+
+    const literal = (term, value, language) => ({
+      type: 'literal', property_id: metadata.properties.get(term), '@value': value,
+      ...(language ? { '@language': language } : {}),
+    });
+    const relation = (term, id) => ({
+      type: 'resource:item', property_id: metadata.properties.get(term), value_resource_id: id,
+    });
+    return commonOmekaRequest('items', { method: 'POST', body: {
+      'o:resource_class': { 'o:id': classId },
+      'o:resource_template': { 'o:id': template['o:id'] },
+      'o:is_public': true,
+      'dcterms:title': [literal('dcterms:title', titleFr, 'fr'), literal('dcterms:title', titleEn, 'en')],
+      'dcterms:description': [literal('dcterms:description', descriptionFr, 'fr'), literal('dcterms:description', descriptionEn, 'en')],
+      'artinq:nom': [literal('artinq:nom', titleFr, 'fr')],
+      'dcterms:identifier': [literal('dcterms:identifier', identifier)],
+      'artinq:porteSur': [relation('artinq:porteSur', exerciseId)],
+      'dcterms:isPartOf': [relation('dcterms:isPartOf', surveyId)],
+    } });
+  });
 }
 async function testConnection() {
   applyConfig(); showStatus('Connecting...');
@@ -817,6 +1131,29 @@ $('exercise-form').addEventListener('submit', event => {
     requireExerciseCrudConfig(); if (!$('exercise-title').value.trim()) throw new Error('Exercise title is required.');
     const updating = Boolean(editingExercise); if (updating) await updateExercise(); else await createExercise();
     $('exercise-dialog').close(); await loadExercises(); showMessage(updating ? 'Exercise updated.' : 'Exercise created.', 'success');
+  });
+});
+$('save-exercise2b-k0').addEventListener('click', async () => {
+  const button = $('save-exercise2b-k0');
+  if (busy || button.disabled) return;
+  const status = $('exercise2b-k0-status');
+  const titleFr = $('exercise2b-k0-title-fr').value;
+  const titleEn = $('exercise2b-k0-title-en').value;
+  const descriptionFr = $('exercise2b-k0-description-fr').value;
+  const descriptionEn = $('exercise2b-k0-description-en').value;
+  if (![titleFr, titleEn, descriptionFr, descriptionEn].every(value => value.trim())) {
+    status.textContent = 'Renseignez les quatre champs. / Fill in all four fields.';
+    return;
+  }
+
+  await run(async () => {
+    status.textContent = 'Enregistrement en cours... / Saving...';
+    try {
+      await createExercise2bTask({ identifier: 'K0', titleFr, titleEn, descriptionFr, descriptionEn });
+      status.textContent = 'Tâche K0 enregistrée dans Omeka. / Task K0 saved in Omeka.';
+    } catch (error) {
+      status.textContent = redact(error?.message ?? error);
+    }
   });
 });
 loadConfig();
