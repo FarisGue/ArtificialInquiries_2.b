@@ -1262,11 +1262,137 @@ function updateExercise2bProgress() {
   $('exercise2b-progress').textContent = `Tâches enregistrées : ${count} / Saved tasks: ${count}`;
 }
 
+const exercise2bDictationUnavailable = 'Dictée vocale non disponible dans ce navigateur. / Voice dictation is not available in this browser.';
+const exercise2bDictationErrors = {
+  'audio-capture': 'Microphone indisponible. / Microphone unavailable.',
+  'not-allowed': 'Permission microphone refusée. / Microphone permission denied.',
+  'no-speech': 'Aucune parole détectée. / No speech detected.',
+};
+let activeExercise2bDictation = null;
+let queuedExercise2bDictation = null;
+
+function setExercise2bMicrophoneActive(mic, active) {
+  mic.button.setAttribute('aria-pressed', String(active));
+  mic.button.setAttribute('aria-label', active ? mic.stopLabel : mic.label);
+}
+
+function startExercise2bDictation(mic) {
+  if (mic.button.disabled || mic.field.readOnly || mic.field.disabled) return;
+  const { Recognition, field, status } = mic;
+  try {
+    const recognition = new Recognition();
+    const session = { mic, recognition, stopping: false, discarded: false, failed: false };
+    activeExercise2bDictation = session;
+    recognition.lang = mic.language;
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    let nextResult = 0;
+    recognition.onstart = () => {
+      if (activeExercise2bDictation === session && !session.stopping && !session.failed) {
+        status.textContent = 'Écoute... / Listening...';
+      }
+    };
+    recognition.onresult = event => {
+      if (activeExercise2bDictation !== session || session.discarded || session.failed || field.readOnly || field.disabled) return;
+      for (let index = Math.max(event.resultIndex, nextResult); index < event.results.length; index++) {
+        const result = event.results[index];
+        if (!result.isFinal) break;
+        nextResult = index + 1;
+        const text = result[0]?.transcript.trim();
+        if (!text) continue;
+        const separator = field.value && !/\s$/.test(field.value) ? ' ' : '';
+        field.value += separator + text;
+      }
+    };
+    recognition.onerror = event => {
+      if (activeExercise2bDictation !== session || session.discarded) return;
+      session.failed = true;
+      setExercise2bMicrophoneActive(mic, false);
+      const code = event.error === 'service-not-allowed' ? 'not-allowed' : event.error;
+      status.textContent = Object.hasOwn(exercise2bDictationErrors, code) ? exercise2bDictationErrors[code] :
+        'Dictée interrompue. / Dictation interrupted.';
+    };
+    recognition.onend = () => {
+      if (activeExercise2bDictation !== session) return;
+      activeExercise2bDictation = null;
+      setExercise2bMicrophoneActive(mic, false);
+      if (!session.failed) status.textContent = '';
+      const next = queuedExercise2bDictation;
+      queuedExercise2bDictation = null;
+      if (next) startExercise2bDictation(next);
+    };
+    status.textContent = 'Démarrage du micro... / Starting microphone...';
+    setExercise2bMicrophoneActive(mic, true);
+    recognition.start();
+  } catch {
+    activeExercise2bDictation = null;
+    setExercise2bMicrophoneActive(mic, false);
+    status.textContent = exercise2bDictationErrors['audio-capture'];
+  }
+}
+
+function stopExercise2bDictation(discard = false) {
+  const session = activeExercise2bDictation;
+  if (!session || session.discarded || (session.stopping && !discard)) return;
+  session.stopping = true;
+  session.discarded = discard;
+  try {
+    if (discard) session.recognition.abort();
+    else session.recognition.stop();
+  } catch {
+    session.failed = true;
+    setExercise2bMicrophoneActive(session.mic, false);
+    session.mic.status.textContent = 'Dictée interrompue. / Dictation interrupted.';
+  }
+}
+
+function createExercise2bMicrophone(field, name, identifier, Recognition) {
+  const french = name.endsWith('Fr');
+  const title = name.startsWith('title');
+  const label = french ? `Dicter ${title ? 'le titre français' : 'la description française'} de la tâche ${identifier}` :
+    `Dictate English ${title ? 'title' : 'description'} for task ${identifier}`;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'exercise2b-mic';
+  button.id = `${field.id}-mic`;
+  button.lang = french ? 'fr' : 'en';
+  button.disabled = true;
+  button.title = Recognition ? label : exercise2bDictationUnavailable;
+  button.textContent = '🎤';
+  const status = document.createElement('span');
+  status.id = `${button.id}-status`;
+  status.className = 'hint exercise2b-mic-status';
+  status.setAttribute('role', 'status');
+  button.setAttribute('aria-describedby', status.id);
+  const mic = { field, button, status, Recognition, label, language: french ? 'fr-FR' : 'en-US',
+    stopLabel: french ? `Arrêter la dictée de la tâche ${identifier}` : `Stop dictation for task ${identifier}` };
+  setExercise2bMicrophoneActive(mic, false);
+  button.addEventListener('click', () => {
+    if (button.disabled || field.readOnly || field.disabled) return;
+    if (!activeExercise2bDictation) {
+      startExercise2bDictation(mic);
+      return;
+    }
+    queuedExercise2bDictation = activeExercise2bDictation.mic === mic ? null : mic;
+    stopExercise2bDictation();
+  });
+  field.parentElement.parentElement.append(button, status);
+  return mic;
+}
+
+function updateExercise2bMicrophones(microphones, locked) {
+  for (const mic of microphones) mic.button.disabled = locked || !mic.Recognition;
+  if (!locked) return;
+  if (microphones.includes(queuedExercise2bDictation)) queuedExercise2bDictation = null;
+  if (microphones.includes(activeExercise2bDictation?.mic)) stopExercise2bDictation(true);
+}
+
 function markExercise2bTaskSaved(identifier, message) {
   const form = exercise2bTaskForms.get(identifier);
   savedExercise2bTaskIds.add(identifier);
   form.button.disabled = true;
   for (const field of Object.values(form.fields)) field.readOnly = true;
+  updateExercise2bMicrophones(form.microphones, true);
   form.status.textContent = message;
   updateExercise2bProgress();
 }
@@ -1284,6 +1410,7 @@ async function saveExercise2bTaskFromForm(identifier) {
   }
 
   button.disabled = true;
+  updateExercise2bMicrophones(form.microphones, true);
   status.textContent = 'Enregistrement... / Saving...';
   try {
     await createExercise2bTask({ identifier, titleFr, titleEn, descriptionFr, descriptionEn });
@@ -1302,6 +1429,7 @@ async function saveExercise2bTaskFromForm(identifier) {
   } finally {
     if (exercise2bTaskForms.get(identifier) === form) {
       button.disabled = savedExercise2bTaskIds.has(identifier) || !exercise2bGithubConnected();
+      updateExercise2bMicrophones(form.microphones, savedExercise2bTaskIds.has(identifier));
     }
   }
 }
@@ -1309,6 +1437,10 @@ async function saveExercise2bTaskFromForm(identifier) {
 async function initializeExercise2bTasks() {
   const template = $('exercise2b-task-template');
   const container = $('exercise2b-tasks');
+  const Recognition = [window.SpeechRecognition, window.webkitSpeechRecognition].find(api => typeof api === 'function');
+  $('exercise2b-dictation-unavailable').hidden = Boolean(Recognition);
+  queuedExercise2bDictation = null;
+  stopExercise2bDictation(true);
   const forms = new Map();
   exercise2bTaskForms = forms;
   savedExercise2bTaskIds.clear();
@@ -1318,11 +1450,13 @@ async function initializeExercise2bTasks() {
     const prefix = `exercise2b-${identifier}`;
     card.querySelector('[data-task-id]').textContent = identifier;
     const fields = {};
+    const microphones = [];
     for (const [name, suffix] of Object.entries(exercise2bFieldIds)) {
       const field = card.querySelector(`[data-task-field="${name}"]`);
       field.id = `${prefix}-${suffix}`;
       field.parentElement.htmlFor = field.id;
       fields[name] = field;
+      microphones.push(createExercise2bMicrophone(field, name, identifier, Recognition));
     }
     const status = card.querySelector('[data-task-status]');
     status.id = `${prefix}-status`;
@@ -1330,7 +1464,13 @@ async function initializeExercise2bTasks() {
     button.id = `${prefix}-save`;
     button.setAttribute('aria-describedby', status.id);
     button.addEventListener('click', () => saveExercise2bTaskFromForm(identifier));
-    forms.set(identifier, { fields, status, button });
+    const details = card.querySelector('details');
+    details.addEventListener('toggle', () => {
+      if (details.open) return;
+      if (microphones.includes(queuedExercise2bDictation)) queuedExercise2bDictation = null;
+      if (microphones.includes(activeExercise2bDictation?.mic)) stopExercise2bDictation();
+    });
+    forms.set(identifier, { fields, status, button, microphones });
     container.append(card);
   }
 
@@ -1358,12 +1498,16 @@ async function initializeExercise2bTasks() {
   }
   const canSave = exercise2bGithubConnected();
   auth.hidden = canSave;
-  for (const [identifier, { button }] of forms) button.disabled = !canSave || savedExercise2bTaskIds.has(identifier);
+  for (const [identifier, { button, microphones }] of forms) {
+    const saved = savedExercise2bTaskIds.has(identifier);
+    button.disabled = !canSave || saved;
+    updateExercise2bMicrophones(microphones, saved);
+  }
 }
 async function run(action) {
   if (busy) return;
   busy = true;
-  const controls = Array.from(document.querySelectorAll('button:not([data-exercise2b-save]), #config-form input, #config-form select'));
+  const controls = Array.from(document.querySelectorAll('button:not([data-exercise2b-save]):not(.exercise2b-mic), #config-form input, #config-form select'));
   controls.forEach(el => { el.disabled = true; });
   try { await action(); }
   catch (error) {

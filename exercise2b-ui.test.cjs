@@ -53,7 +53,7 @@ function element(attributes = '') {
   };
 }
 
-function setup({ signedIn = true, hasParticipant = true, hasSurvey = true, saved = [taskItem('K0')], create = async () => {}, dashboard = false } = {}) {
+function setup({ signedIn = true, hasParticipant = true, hasSurvey = true, saved = [taskItem('K0')], create = async () => {}, dashboard = false, speech = {} } = {}) {
   const elements = new Map(Array.from(html.matchAll(/\bid="([^"]+)"/g), ([, id]) => [id, element()]));
   const cards = [];
   const container = elements.get('exercise2b-tasks');
@@ -67,9 +67,10 @@ function setup({ signedIn = true, hasParticipant = true, hasSurvey = true, saved
   };
   elements.get('exercise2b-task-template').content = {
     cloneNode() {
-      const nodes = new Map();
+      const nodes = new Map([['details', element()]]);
       for (const [tags, field] of Array.from(template.matchAll(/(<(?:input|textarea)\b[^>]*data-task-field="([^"]+)"[^>]*>)/g), match => [match[1], match[2]])) {
-        nodes.set(`[data-task-field="${field}"]`, { ...element(tags), parentElement: {} });
+        const wrapper = { append: (...children) => children.forEach(child => nodes.set(child.id, child)) };
+        nodes.set(`[data-task-field="${field}"]`, { ...element(tags), parentElement: { parentElement: wrapper } });
       }
       for (const attribute of ['data-task-id', 'data-task-status', 'data-exercise2b-save']) {
         const tags = template.match(new RegExp(`<[^>]*\\b${attribute}\\b[^>]*>`))[0];
@@ -104,7 +105,7 @@ function setup({ signedIn = true, hasParticipant = true, hasSurvey = true, saved
     },
     localStorage: { getItem: () => null },
     sessionStorage: { getItem: key => session.get(key) ?? null, removeItem: key => session.delete(key) },
-    window: {},
+    window: speech,
     async fetch(url, options) {
       assert.equal(options.method, 'GET', 'Startup may only read from Omeka');
       assert.equal(url.origin + url.pathname, 'https://artificialinquiries-2b.vercel.app/api/omeka-proxy');
@@ -283,4 +284,141 @@ test('refreshes survey progress after the first Exercise 2.b task is saved', asy
   const [row] = ui.elements.get('survey-progress-completed').children;
   assert.equal(row.children[1].textContent, 'Exercice 2.b');
   assert.equal(ui.calls.length, 1);
+});
+
+function fakeSpeech() {
+  const instances = [];
+  let active = 0;
+  class Recognition {
+    constructor() { instances.push(this); }
+    start() {
+      assert.equal(active, 0, 'Only one recognition may start before the previous one ends');
+      active++;
+      this.onstart();
+    }
+    stop() { this.stopping = true; }
+    abort() { this.aborted = true; }
+    end() { active--; this.onend(); }
+    result(text, final = true) {
+      this.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: text }], { isFinal: final })] });
+    }
+  }
+  return { Recognition, instances };
+}
+
+test('creates four labelled microphone buttons for each of the 32 tasks and locks saved tasks', async () => {
+  const { Recognition, instances } = fakeSpeech();
+  const ui = setup({ speech: { SpeechRecognition: Recognition } });
+  await ui.ready();
+  assert.equal(ui.elements.get('exercise2b-dictation-unavailable').hidden, true);
+  for (const id of officialIds) {
+    for (const suffix of Object.keys(fields)) {
+      const mic = ui.control(id, `${suffix}-mic`);
+      assert.equal(mic.type, 'button');
+      assert.ok(mic['aria-label'].includes(id));
+      assert.equal(mic['aria-pressed'], 'false');
+      assert.equal(mic.disabled, id === 'K0');
+    }
+  }
+  await ui.control('K0', 'title-fr-mic').dispatch('click');
+  assert.equal(instances.length, 0);
+});
+
+test('disables dictation controls and shows an explanation when Web Speech is unavailable', async () => {
+  const ui = setup({ saved: [] });
+  await ui.ready();
+  assert.equal(ui.elements.get('exercise2b-dictation-unavailable').hidden, false);
+  const mic = ui.control('K0', 'title-fr-mic');
+  assert.equal(mic.disabled, true);
+  assert.match(mic.title, /Dictée vocale non disponible/);
+  await mic.dispatch('click');
+  assert.equal(ui.control('K0', 'title-fr').value, '');
+});
+
+test('dictates with fr-FR and en-US, appends final text and makes no Omeka request', async () => {
+  const { Recognition, instances } = fakeSpeech();
+  const ui = setup({ speech: { webkitSpeechRecognition: Recognition } });
+  await ui.ready();
+  const reads = ui.reads.length;
+  const fr = ui.control('M4', 'title-fr-mic');
+  const frStatus = ui.control('M4', 'title-fr-mic-status');
+  await fr.dispatch('click');
+  const [french] = instances;
+  assert.equal(french.lang, 'fr-FR');
+  assert.equal(fr['aria-label'], 'Arrêter la dictée de la tâche M4');
+  assert.equal(fr['aria-pressed'], 'true');
+  assert.equal(frStatus.textContent, 'Écoute... / Listening...');
+  french.result('brouillon', false);
+  assert.equal(ui.control('M4', 'title-fr').value, '');
+  french.result(' Préparer une synthèse ');
+  french.result(' Préparer une synthèse ');
+  french.end();
+  assert.equal(ui.control('M4', 'title-fr').value, 'Préparer une synthèse');
+  assert.equal(fr['aria-pressed'], 'false');
+  assert.equal(frStatus.textContent, '');
+
+  const field = ui.control('M4', 'description-en');
+  field.value = 'Prepare a summary';
+  await ui.control('M4', 'description-en-mic').dispatch('click');
+  const english = instances[1];
+  assert.equal(english.lang, 'en-US');
+  english.result('with the help of an LLM');
+  english.end();
+  assert.equal(field.value, 'Prepare a summary with the help of an LLM');
+  assert.equal(ui.reads.length, reads);
+  assert.deepEqual(ui.calls, []);
+});
+
+test('shows a bilingual microphone permission error without exposing browser details', async () => {
+  const { Recognition, instances } = fakeSpeech();
+  const ui = setup({ speech: { SpeechRecognition: Recognition } });
+  await ui.ready();
+  const mic = ui.control('M4', 'description-fr-mic');
+  await mic.dispatch('click');
+  const [recognition] = instances;
+  recognition.onerror({ error: 'not-allowed', message: 'private browser details' });
+  assert.equal(mic['aria-pressed'], 'false');
+  recognition.end();
+  assert.equal(ui.control('M4', 'description-fr-mic-status').textContent, 'Permission microphone refusée. / Microphone permission denied.');
+  assert.equal(mic.disabled, false);
+});
+
+test('waits for the first microphone to end before switching, and can stop the active microphone', async () => {
+  const { Recognition, instances } = fakeSpeech();
+  const ui = setup({ speech: { SpeechRecognition: Recognition } });
+  await ui.ready();
+  const firstMic = ui.control('M4', 'title-fr-mic');
+  const nextMic = ui.control('M7', 'title-en-mic');
+  await firstMic.dispatch('click');
+  const [first] = instances;
+  await nextMic.dispatch('click');
+  assert.equal(first.stopping, true);
+  assert.equal(instances.length, 1);
+  first.result('Premier texte');
+  first.end();
+  assert.equal(ui.control('M4', 'title-fr').value, 'Premier texte');
+  assert.equal(nextMic['aria-pressed'], 'true');
+  assert.equal(instances.length, 2);
+  await nextMic.dispatch('click');
+  assert.equal(instances[1].stopping, true);
+  instances[1].end();
+  assert.equal(nextMic['aria-pressed'], 'false');
+});
+
+test('saves dictated text through the existing form and ignores late recognition after saving', async () => {
+  const { Recognition, instances } = fakeSpeech();
+  const ui = setup({ speech: { SpeechRecognition: Recognition } });
+  await ui.ready();
+  ui.fill('M4');
+  const mic = ui.control('M4', 'title-fr-mic');
+  await mic.dispatch('click');
+  const [recognition] = instances;
+  recognition.result('avec un LLM');
+  await ui.click('M4');
+  assert.equal(ui.calls[0].titleFr, 'Préparer une synthèse avec un LLM');
+  assert.equal(recognition.aborted, true);
+  recognition.result('texte tardif');
+  recognition.end();
+  assert.equal(ui.control('M4', 'title-fr').value, ui.calls[0].titleFr);
+  assert.equal(mic.disabled, true);
 });

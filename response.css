@@ -8,8 +8,11 @@
 .exercise2b-task[open]{grid-column:1/-1}
 .exercise2b-task summary .hint{margin-inline-start:.6rem;font-weight:400;overflow-wrap:anywhere}
 .exercise2b-task-fields{margin:1rem 0}
-.exercise2b-field{display:flex;align-items:flex-end;gap:.5rem;min-width:0}
-.exercise2b-field label{flex:1;min-width:0}
+.exercise2b-field{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;column-gap:.5rem;min-width:0}
+.exercise2b-field label{min-width:0}
+.exercise2b-mic{color:#214b7d;background:white;border-color:#aab8ca;padding:.45rem;min-width:44px;min-height:44px}
+.exercise2b-mic[aria-pressed=true]{color:white;background:#214b7d;border-color:#214b7d;box-shadow:0 0 0 3px #d39b35}
+.exercise2b-mic-status{grid-column:1/-1;margin:0}
 .exercise2b-task button:disabled{cursor:default}
 @media(max-width:640px){.exercise2b-tasks{grid-template-columns:1fr}}
 .survey-progress-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-top:1rem}
