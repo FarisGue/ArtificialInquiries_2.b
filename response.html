@@ -112,12 +112,32 @@
         </section>
       </div>
     </section>
-    <section class="panel" aria-labelledby="exercise2b-heading">
-      <h2 id="exercise2b-heading"><span lang="fr">Exercice 2.b</span> — All the Things You Could Do</h2>
-      <p lang="fr">Saisissez les tâches que vous réalisez actuellement sans LLM mais pour lesquelles un LLM pourrait vous aider.</p>
-      <p>Enter tasks you currently perform without an LLM but for which an LLM could help.</p>
-      <p class="hint"><span lang="fr">Vous restez responsable de la réalisation de la tâche.</span> / You remain responsible for carrying out the task.</p>
-      <p id="exercise2b-progress" role="status"></p>
+    <section class="panel exercise2b-sheet" aria-labelledby="exercise2b-heading">
+      <div class="exercise2b-intro">
+        <p class="exercise2b-reference">ARTIFICIAL INQUIRIES / Qualifying • Ex2b</p>
+        <h2 id="exercise2b-heading">Ex2b — All the Things You Could Do</h2>
+        <h3 class="exercise2b-instructions-heading">Instructions</h3>
+        <div class="exercise2b-instructions">
+          <div lang="fr">
+            <h4>Français</h4>
+            <p>Pensez aux tâches que vous réalisez actuellement sans l’aide d’un LLM et pour lesquelles son assistance pourrait être utile.</p>
+            <p>Cette liste ne concerne pas l’automatisation — déléguer une tâche à la machine — mais l’augmentation : réaliser davantage de tâches ou diversifier votre activité.</p>
+            <p>Pensez également aux activités ou projets que vous n’avez pas encore essayés, ainsi qu’aux tâches que vous hésiteriez à déléguer.</p>
+            <p>Même si vous pensez qu’un LLM pourrait être peu performant sur une tâche, vous pouvez l’inclure : cet exercice explore des possibilités, il n’évalue pas encore les performances.</p>
+          </div>
+          <div lang="en">
+            <h4>English</h4>
+            <p>Consider tasks you do today without a large language model where its help could be useful.</p>
+            <p>Focus on augmentation. Think about how a model could help you do more or broaden the range of tasks you do while you remain responsible for the work.</p>
+            <p>Include activities or projects you have yet to try, as well as tasks you would hesitate to hand over.</p>
+            <p>Include a task even if you expect the model to struggle with it. The aim is to explore possibilities. Performance can be assessed later.</p>
+          </div>
+        </div>
+      </div>
+      <div class="exercise2b-list-heading">
+        <h3><span lang="fr">Liste des tâches</span> / Task List</h3>
+        <p id="exercise2b-progress" role="status"></p>
+      </div>
       <p id="exercise2b-auth" class="hint" hidden><span lang="fr">Connectez-vous avec GitHub pour enregistrer dans la base commune.</span> / Sign in with GitHub to save to the common database.</p>
       <p id="exercise2b-survey-required" class="hint" hidden><span lang="fr">Choisissez ou créez une enquête pour enregistrer vos tâches.</span> / Choose or create a survey to save your tasks.</p>
       <p id="exercise2b-load-status" class="hint" role="status"></p>
@@ -125,7 +145,12 @@
       <div id="exercise2b-tasks" class="exercise2b-tasks"></div>
       <template id="exercise2b-task-template">
         <details class="exercise2b-task" name="exercise2b-task">
-          <summary><span data-task-id></span><span data-task-status class="hint" role="status"></span></summary>
+          <summary>
+            <span class="exercise2b-row-id-label">Task ID / <span lang="fr">Identifiant</span></span>
+            <strong data-task-id></strong>
+            <span class="exercise2b-row-task-label">Task / <span lang="fr">Tâche</span></span>
+            <span data-task-status class="hint" role="status"></span>
+          </summary>
           <div class="form-grid exercise2b-task-fields">
             <div class="exercise2b-field">
               <label lang="fr">Titre de la tâche — Français<input data-task-field="titleFr" type="text" lang="fr" required></label>

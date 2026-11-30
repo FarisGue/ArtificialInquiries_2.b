@@ -3,18 +3,133 @@
 .auth-actions{margin-top:1rem}#user-auth-status{overflow-wrap:anywhere;max-width:100%}
 .github-user,.external-user{display:flex;align-items:center;gap:.75rem;margin:1rem 0}.github-user img,.external-user img{border-radius:50%;object-fit:cover}.github-user a,.external-user span{font-weight:600;color:#214b7d;overflow-wrap:anywhere}#github-auth-status,#google-auth-status{overflow-wrap:anywhere;max-width:100%}
 .common-exercise-list{margin:1rem 0 0;padding-left:1.25rem;columns:2;column-gap:2rem}.common-exercise-list li{break-inside:avoid;margin:.3rem 0}@media(max-width:640px){.common-exercise-list{columns:1}}
-.exercise2b-tasks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem}
-.exercise2b-task{min-width:0;border:1px solid #d9e1ec;border-radius:8px;padding:.65rem .9rem}
-.exercise2b-task[open]{grid-column:1/-1}
-.exercise2b-task summary .hint{margin-inline-start:.6rem;font-weight:400;overflow-wrap:anywhere}
-.exercise2b-task-fields{margin:1rem 0}
+.exercise2b-sheet {
+  --exercise2b-rule: #c6c6c1;
+  --exercise2b-muted: #555852;
+  --exercise2b-gutter: clamp(.85rem, 3vw, 2rem);
+  color: #242621;
+  background: #fff;
+  border-color: var(--exercise2b-rule);
+  border-radius: 2px;
+  padding: clamp(1rem, 4vw, 2.75rem);
+}
+.exercise2b-reference {
+  color: var(--exercise2b-muted);
+  font-size: .75rem;
+  font-weight: 650;
+  letter-spacing: .08em;
+  margin: 0 0 .85rem;
+}
+.exercise2b-intro {
+  border-bottom: 1px solid var(--exercise2b-rule);
+  padding-bottom: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+.exercise2b-sheet h2 {
+  font-size: clamp(1.65rem, 4vw, 2.55rem);
+  line-height: 1.15;
+  letter-spacing: -.025em;
+  margin: 0 0 1.5rem;
+}
+.exercise2b-instructions-heading { margin: 0 0 .8rem; }
+.exercise2b-instructions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--exercise2b-gutter);
+}
+.exercise2b-instructions h4 {
+  margin: 0 0 .55rem;
+  font-size: .85rem;
+  color: var(--exercise2b-muted);
+}
+.exercise2b-instructions p { margin: 0 0 .75rem; }
+.exercise2b-instructions p:last-child { margin-bottom: 0; }
+.exercise2b-list-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+  margin-bottom: .85rem;
+}
+.exercise2b-list-heading h3,
+#exercise2b-progress { margin: 0; }
+#exercise2b-progress { color: var(--exercise2b-muted); font-size: .86rem; }
+.exercise2b-tasks { border-top: 1px solid var(--exercise2b-rule); }
+.exercise2b-task { min-width: 0; border-bottom: 1px solid var(--exercise2b-rule); }
+.exercise2b-task summary {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 11rem) minmax(0, 5rem) minmax(0, 1fr);
+  grid-template-areas: "id-label id task-label" ". . status";
+  align-items: center;
+  column-gap: clamp(.85rem, 3vw, 2rem);
+  min-height: 3.5rem;
+  padding: .6rem var(--exercise2b-gutter);
+  padding-inline-end: calc(var(--exercise2b-gutter) + 1.1rem);
+  list-style: none;
+}
+.exercise2b-task summary::-webkit-details-marker { display: none; }
+.exercise2b-task summary::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: var(--exercise2b-gutter);
+  top: 50%;
+  width: .45rem;
+  height: .45rem;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: translateY(-50%) rotate(45deg);
+}
+.exercise2b-task[open] summary { background: #f7f7f4; }
+.exercise2b-task[open] summary::after { transform: translateY(-50%) rotate(225deg); }
+.exercise2b-task summary:hover { background: #f7f7f4; }
+.exercise2b-task summary:focus-visible { outline-offset: -3px; }
+.exercise2b-row-id-label { grid-area: id-label; }
+.exercise2b-row-task-label { grid-area: task-label; }
+.exercise2b-row-id-label, .exercise2b-row-task-label { font-size: .85rem; overflow-wrap: anywhere; }
+.exercise2b-row-id-label span, .exercise2b-row-task-label span {
+  font-size: .72rem;
+  font-weight: 400;
+  color: var(--exercise2b-muted);
+}
+.exercise2b-task [data-task-id] {
+  grid-area: id;
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+}
+.exercise2b-task [data-task-status] {
+  grid-area: status;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.exercise2b-task [data-task-status]:not(:empty) { margin-top: .35rem; }
+.exercise2b-task-fields {
+  margin: 0;
+  padding: 1.25rem var(--exercise2b-gutter) .85rem;
+  border-top: 1px solid var(--exercise2b-rule);
+}
+.exercise2b-task-fields input, .exercise2b-task-fields textarea {
+  border-color: #9e9f99;
+  border-radius: 2px;
+  color: inherit;
+}
+.exercise2b-task-fields textarea { min-height: 7rem; }
+.exercise2b-task [data-exercise2b-save] { margin: 0 var(--exercise2b-gutter) 1.25rem; }
 .exercise2b-field{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;column-gap:.5rem;min-width:0}
 .exercise2b-field label{min-width:0}
 .exercise2b-mic{color:#214b7d;background:white;border-color:#aab8ca;padding:.45rem;min-width:44px;min-height:44px}
 .exercise2b-mic[aria-pressed=true]{color:white;background:#214b7d;border-color:#214b7d;box-shadow:0 0 0 3px #d39b35}
 .exercise2b-mic-status{grid-column:1/-1;margin:0}
 .exercise2b-task button:disabled{cursor:default}
-@media(max-width:640px){.exercise2b-tasks{grid-template-columns:1fr}}
+@media (max-width: 640px) {
+  .exercise2b-instructions { grid-template-columns: 1fr; }
+  .exercise2b-task summary {
+    grid-template-columns: minmax(0, 1.35fr) minmax(2rem, .55fr) minmax(0, 1fr);
+    grid-template-areas: "id-label id task-label" "status status status";
+    column-gap: .75rem;
+  }
+}
 .survey-progress-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-top:1rem}
 .survey-progress-grid section{min-width:0;border:1px solid #d9e1ec;border-radius:8px;padding:.75rem 1rem}
 .survey-progress-list{list-style:none;padding:0;margin:0}
