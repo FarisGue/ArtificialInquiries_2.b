@@ -1100,23 +1100,38 @@ function exercise2bGithubConnected() {
   } catch { return false; }
 }
 
-async function loadExistingExercise2bTasks() {
-  const saved = new Map();
-  // The ensure functions can create records. Initial display only performs reads.
-  const participant = await findAuthenticatedParticipant();
-  if (!participant?.['o:id']) return saved;
+function omekaItemReference(value) {
+  if (value?.value_resource_id == null) return null;
+  return !value.type || value.type === 'resource:item' || value.type === 'resource' ? String(value.value_resource_id) : null;
+}
+
+function linksToOmekaItem(values, id) {
+  return Array.isArray(values) && values.some(value => omekaItemReference(value) === String(id));
+}
+
+async function findCurrentSurveyReadOnly(identity = getAuthenticatedParticipantIdentity(), commonClasses) {
+  if (!identity) return null;
+  const participant = await findAuthenticatedParticipant(identity);
+  if (!participant?.['o:id']) return null;
 
   const now = new Date();
   const date = `${String(now.getFullYear()).padStart(4, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  const { classes: commonClasses } = await discover({ forTasks: false });
+  commonClasses ??= (await discover({ forTasks: false })).classes;
   const surveyClassId = commonClasses.get('artinq:Enquete');
   if (!surveyClassId) throw new Error('The artinq:Enquete class was not found in Omeka.');
-  const linksTo = (item, term, id) => item[term]?.some(value => String(value.value_resource_id) === String(id));
   const surveys = await allCommonOmeka('items', { resource_class_id: surveyClassId });
-  const survey = surveys.find(item =>
-    linksTo(item, 'artinq:hasParticipant', participant['o:id']) &&
+  return surveys.find(item =>
+    linksToOmekaItem(item['artinq:hasParticipant'], participant['o:id']) &&
     item['artinq:date']?.some(value => value['@value'] === date)
-  );
+  ) ?? null;
+}
+
+async function loadExistingExercise2bTasks() {
+  const saved = new Map();
+  const identity = getAuthenticatedParticipantIdentity();
+  if (!identity) return saved;
+  const { classes: commonClasses } = await discover({ forTasks: false });
+  const survey = await findCurrentSurveyReadOnly(identity, commonClasses);
   if (!survey?.['o:id']) return saved;
 
   const exercise = await findExercise2b();
@@ -1124,12 +1139,122 @@ async function loadExistingExercise2bTasks() {
   if (!classId) throw new Error('The artinq:Tache class was not found in Omeka.');
   const items = await allCommonOmeka('items', { resource_class_id: classId });
   for (const item of items) {
-    if (!linksTo(item, 'artinq:porteSur', exercise['o:id']) || !linksTo(item, 'dcterms:isPartOf', survey['o:id'])) continue;
+    if (!linksToOmekaItem(item['artinq:porteSur'], exercise['o:id']) ||
+        !linksToOmekaItem(item['dcterms:isPartOf'], survey['o:id'])) continue;
     for (const { '@value': identifier } of item['dcterms:identifier'] || []) {
       if (exercise2bTaskIdentifiers.has(identifier) && !saved.has(identifier)) saved.set(identifier, item);
     }
   }
   return saved;
+}
+
+const EXERCISE_APP_LINKS = new Map([
+  ['Exercice 2.b', './response.html#exercise2b-heading'],
+]);
+let surveyProgressRequest = 0;
+
+function classifySurveyExercises(exercises, items, surveyId, taskClassId) {
+  const catalog = new Map();
+  for (const item of exercises) {
+    const titles = (item['dcterms:title'] || []).map(value => value['@value']).filter(value => typeof value === 'string' && value.trim());
+    if (!item['o:id'] || !titles.length) continue;
+    const title = titles.find(value => EXERCISE_APP_LINKS.has(value)) ?? titles[0];
+    catalog.set(String(item['o:id']), { title, href: EXERCISE_APP_LINKS.get(title), isExercise2b: titles.includes('Exercice 2.b') });
+  }
+
+  const completedIds = new Set();
+  for (const item of items) {
+    if (String(item['o:id']) === String(surveyId) || catalog.has(String(item['o:id']))) continue;
+    const partOfValues = item['dcterms:isPartOf'] || [];
+    const isPartOfSurvey = linksToOmekaItem(partOfValues, surveyId);
+    // An explicit item-valued isPartOf takes precedence over other RDF links.
+    const linkedToSurvey = isPartOfSurvey || (!partOfValues.some(value => omekaItemReference(value) !== null) &&
+      Object.entries(item).some(([term, values]) => term.includes(':') && !term.startsWith('o:') &&
+        term !== 'artinq:porteSur' && linksToOmekaItem(values, surveyId)));
+    if (!linkedToSurvey) continue;
+
+    for (const value of item['artinq:porteSur'] || []) {
+      const exerciseId = omekaItemReference(value);
+      const exercise = catalog.get(exerciseId);
+      if (!exercise) continue;
+      if (exercise.isExercise2b && (!isPartOfSurvey || !taskClassId ||
+          String(item['o:resource_class']?.['o:id']) !== String(taskClassId))) continue;
+      completedIds.add(exerciseId);
+    }
+  }
+
+  const progress = { completed: [], pending: [] };
+  for (const [id, exercise] of catalog) {
+    (completedIds.has(id) ? progress.completed : progress.pending).push(exercise);
+  }
+  for (const group of Object.values(progress)) group.sort((a, b) => a.title.localeCompare(b.title, 'fr', { numeric: true }));
+  return progress;
+}
+
+function renderSurveyExerciseList(list, exercises, marker, emptyMessage) {
+  list.replaceChildren();
+  if (!exercises.length) {
+    const empty = document.createElement('li');
+    empty.className = 'hint';
+    empty.textContent = emptyMessage;
+    list.append(empty);
+    return;
+  }
+  for (const { title, href } of exercises) {
+    const row = document.createElement('li');
+    const icon = document.createElement('span');
+    icon.className = 'survey-progress-marker';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = marker;
+    const label = document.createElement(href ? 'a' : 'span');
+    label.textContent = title;
+    if (href) label.href = href;
+    row.append(icon, label);
+    list.append(row);
+  }
+}
+
+async function loadSurveyProgress() {
+  if (!document.querySelector?.('#survey-progress')) return;
+  const requestId = ++surveyProgressRequest;
+  const status = $('survey-progress-status');
+  const groups = $('survey-progress-groups');
+  groups.hidden = true;
+  if (!exercise2bGithubConnected()) {
+    status.textContent = 'Connectez-vous pour afficher la progression de votre enquête. / Sign in to view your survey progress.';
+    return;
+  }
+
+  const identity = getAuthenticatedParticipantIdentity();
+  status.textContent = 'Chargement du parcours... / Loading survey progress...';
+  try {
+    const { classes: commonClasses } = await discover({ forTasks: false });
+    const survey = await findCurrentSurveyReadOnly(identity, commonClasses);
+    if (requestId !== surveyProgressRequest) return;
+    if (!survey?.['o:id']) {
+      status.textContent = 'Aucune enquête trouvée pour aujourd’hui. / No survey found for today.';
+      return;
+    }
+    const exerciseClassId = commonClasses.get('artinq:Exercice');
+    if (!exerciseClassId) throw new Error('The artinq:Exercice class was not found in Omeka.');
+    const [exercises, items] = await Promise.all([
+      allCommonOmeka('items', { resource_class_id: exerciseClassId }),
+      allCommonOmeka('items'),
+    ]);
+    if (requestId !== surveyProgressRequest) return;
+    const progress = classifySurveyExercises(exercises, items, survey['o:id'], commonClasses.get('artinq:Tache'));
+    const count = progress.completed.length;
+    const total = count + progress.pending.length;
+    renderSurveyExerciseList($('survey-progress-completed'), progress.completed, '✓', 'Aucun exercice fait. / No completed exercises.');
+    renderSurveyExerciseList($('survey-progress-pending'), progress.pending, '○', 'Aucun exercice à faire. / No exercises to do.');
+    groups.hidden = false;
+    status.textContent = `Progression / Progress: ${count} / ${total}`;
+    return progress;
+  } catch {
+    if (requestId === surveyProgressRequest) {
+      status.textContent = 'Impossible de charger le parcours de l’enquête. / Could not load survey progress.';
+    }
+  }
 }
 
 function updateExercise2bProgress() {
@@ -1164,6 +1289,7 @@ async function saveExercise2bTaskFromForm(identifier) {
     await createExercise2bTask({ identifier, titleFr, titleEn, descriptionFr, descriptionEn });
     if (exercise2bTaskForms.get(identifier) !== form) return;
     markExercise2bTaskSaved(identifier, `Tâche ${identifier} enregistrée dans Omeka. / Task ${identifier} saved in Omeka.`);
+    void loadSurveyProgress();
   } catch (error) {
     if (exercise2bTaskForms.get(identifier) !== form) return;
     if (error?.message === `Exercise 2.b task ${identifier} already exists for the current survey.`) {
@@ -1301,6 +1427,8 @@ $('login-cas').addEventListener('click', loginWithCas);
 $('logout-cas').addEventListener('click', logoutCas);
 restoreCasSession();
 $('test-common-omeka').addEventListener('click', testCommonOmeka);
+$('logout-github').addEventListener('click', loadSurveyProgress);
+void loadSurveyProgress();
 if ($('exercise2b-task-template')?.content) {
   let identity = getAuthenticatedParticipantIdentity();
   for (const id of ['logout-github', 'logout-google', 'logout-cas']) {

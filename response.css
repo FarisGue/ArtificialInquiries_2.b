@@ -12,3 +12,10 @@
 .exercise2b-field label{flex:1;min-width:0}
 .exercise2b-task button:disabled{cursor:default}
 @media(max-width:640px){.exercise2b-tasks{grid-template-columns:1fr}}
+.survey-progress-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-top:1rem}
+.survey-progress-grid section{min-width:0;border:1px solid #d9e1ec;border-radius:8px;padding:.75rem 1rem}
+.survey-progress-list{list-style:none;padding:0;margin:0}
+.survey-progress-list li{overflow-wrap:anywhere;padding:.3rem 0}
+.survey-progress-marker{display:inline-block;width:1.5em;color:#56667a}
+[data-state=completed] .survey-progress-marker{color:#225c3c}
+@media(max-width:640px){.survey-progress-grid{grid-template-columns:1fr}}

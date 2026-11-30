@@ -41,7 +41,9 @@ function taskItem(identifier, surveyId = refs.survey, exerciseId = refs.exercise
 function element(attributes = '') {
   const listeners = new Map();
   return {
-    value: '', textContent: '', dataset: {}, disabled: /\bdisabled\b/.test(attributes),
+    value: '', textContent: '', dataset: {}, children: [], disabled: /\bdisabled\b/.test(attributes),
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = nodes; },
     addEventListener(type, callback) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(callback);
@@ -51,7 +53,7 @@ function element(attributes = '') {
   };
 }
 
-function setup({ signedIn = true, hasParticipant = true, hasSurvey = true, saved = [taskItem('K0')], create = async () => {} } = {}) {
+function setup({ signedIn = true, hasParticipant = true, hasSurvey = true, saved = [taskItem('K0')], create = async () => {}, dashboard = false } = {}) {
   const elements = new Map(Array.from(html.matchAll(/\bid="([^"]+)"/g), ([, id]) => [id, element()]));
   const cards = [];
   const container = elements.get('exercise2b-tasks');
@@ -95,7 +97,11 @@ function setup({ signedIn = true, hasParticipant = true, hasSurvey = true, saved
   };
   const context = vm.createContext({
     URL, Date: Today,
-    document: { getElementById: id => elements.get(id), querySelectorAll: () => [] },
+    document: {
+      getElementById: id => elements.get(id),
+      querySelector: selector => dashboard ? elements.get(selector.slice(1)) : null,
+      querySelectorAll: () => [], createElement: () => element(),
+    },
     localStorage: { getItem: () => null },
     sessionStorage: { getItem: key => session.get(key) ?? null, removeItem: key => session.delete(key) },
     window: {},
@@ -110,13 +116,24 @@ function setup({ signedIn = true, hasParticipant = true, hasSurvey = true, saved
         if (resource === 'resource_classes') data = Object.entries(classIds).map(([term, id]) => ({ 'o:term': term, 'o:id': id }));
         else if (resource === 'properties') data = ['dcterms:title', 'foaf:account', 'foaf:accountServiceHomepage']
           .map((term, index) => ({ 'o:term': term, 'o:id': index + 601 }));
-        else if (resource === 'items') data = items[url.searchParams.get('resource_class_id')];
+        else if (resource === 'items') {
+          const classId = url.searchParams.get('resource_class_id');
+          data = classId ? items[classId] : Object.values(items).flat();
+        }
         else assert.fail(`Unexpected read: ${resource}`);
       }
       assert.ok(Array.isArray(data));
       return { ok: true, json: async () => data };
     },
-    createTaskStub: async data => { calls.push(structuredClone(data)); return create(); },
+    createTaskStub: async data => {
+      calls.push(structuredClone(data));
+      const result = await create();
+      if (dashboard) {
+        const classId = classIds['artinq:Tache'];
+        items[classId].push({ ...taskItem(data.identifier), 'o:resource_class': { 'o:id': classId } });
+      }
+      return result;
+    },
   });
   vm.runInContext(source, context);
   vm.runInContext('createExercise2bTask = createTaskStub;', context);
@@ -252,4 +269,18 @@ test('blocks repeated saves for the same row and leaves all other available rows
   finish();
   await saving;
   assert.equal(ui.control('M4', 'save').disabled, true);
+});
+
+test('refreshes survey progress after the first Exercise 2.b task is saved', async () => {
+  const ui = setup({ dashboard: true, saved: [] });
+  await ui.ready();
+  const progress = ui.elements.get('survey-progress-status');
+  assert.equal(progress.textContent, 'Progression / Progress: 0 / 1');
+  ui.fill('M4');
+  await ui.click('M4');
+  await ui.ready();
+  assert.equal(progress.textContent, 'Progression / Progress: 1 / 1');
+  const [row] = ui.elements.get('survey-progress-completed').children;
+  assert.equal(row.children[1].textContent, 'Exercice 2.b');
+  assert.equal(ui.calls.length, 1);
 });

@@ -77,6 +77,20 @@
       <p class="hint">Exercise CRUD uses only the configured local Omeka API keys.</p>
       <p id="exercise-count" class="hint">Configure local Omeka, then load exercises.</p><div id="exercises" class="task-grid"></div>
     </section>
+    <section id="survey-progress" class="panel" aria-labelledby="survey-progress-heading">
+      <h2 id="survey-progress-heading"><span lang="fr">Parcours de l’enquête</span> / Survey progress</h2>
+      <p id="survey-progress-status" role="status"></p>
+      <div id="survey-progress-groups" class="survey-progress-grid" hidden>
+        <section aria-labelledby="survey-completed-heading">
+          <h3 id="survey-completed-heading"><span lang="fr">Exercices faits</span> / Completed exercises</h3>
+          <ul id="survey-progress-completed" class="survey-progress-list" data-state="completed"></ul>
+        </section>
+        <section aria-labelledby="survey-pending-heading">
+          <h3 id="survey-pending-heading"><span lang="fr">Exercices à faire</span> / Exercises to do</h3>
+          <ul id="survey-progress-pending" class="survey-progress-list" data-state="pending"></ul>
+        </section>
+      </div>
+    </section>
     <section class="panel" aria-labelledby="exercise2b-heading">
       <h2 id="exercise2b-heading"><span lang="fr">Exercice 2.b</span> — All the Things You Could Do</h2>
       <p lang="fr">Saisissez les tâches que vous réalisez actuellement sans LLM mais pour lesquelles un LLM pourrait vous aider.</p>
