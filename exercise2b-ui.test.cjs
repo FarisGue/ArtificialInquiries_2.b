@@ -14,8 +14,14 @@ const fields = {
   'description-en': 'Structure the summary.\nReview the result.',
 };
 const token = 'mock_oauth_token';
+const surveyKey = 'artinq_current_survey_id';
 const classIds = { 'artinq:Participant': 701, 'artinq:Enquete': 702, 'artinq:Exercice': 703, 'artinq:Tache': 704 };
 const refs = { participant: 801, survey: 802, exercise: 803, task: 804 };
+const olderSurveyId = refs.survey + 10;
+const foreignSurveyId = refs.survey + 17;
+const surveyTemplateId = 919;
+const propertyTerms = ['dcterms:title', 'foaf:account', 'foaf:accountServiceHomepage', 'artinq:date', 'artinq:hasParticipant'];
+const propertyIds = Object.fromEntries(propertyTerms.map((term, index) => [term, index + 601]));
 const participant = {
   'o:id': refs.participant,
   'foaf:account': [{ '@value': 'farisgue' }],
@@ -48,12 +54,17 @@ function element(attributes = '') {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(callback);
     },
-    async dispatch(type) { await Promise.all(listeners.get(type).map(callback => callback())); },
+    async dispatch(type) { await Promise.all(listeners.get(type).map(callback => callback({ preventDefault() {} }))); },
     setAttribute(name, value) { this[name] = value; },
+    focus() { this.focused = true; },
   };
 }
 
-function setup({ signedIn = true, hasParticipant = true, hasSurvey = true, saved = [taskItem('K0')], create = async () => {}, dashboard = false, speech = {} } = {}) {
+function setup({
+  signedIn = true, hasParticipant = true, hasSurvey = true, saved = [taskItem('K0')],
+  create = async () => {}, dashboard = false, speech = {}, management = false,
+  selected = String(refs.survey), exerciseCount = 1,
+} = {}) {
   const elements = new Map(Array.from(html.matchAll(/\bid="([^"]+)"/g), ([, id]) => [id, element()]));
   const cards = [];
   const container = elements.get('exercise2b-tasks');
@@ -81,42 +92,70 @@ function setup({ signedIn = true, hasParticipant = true, hasSurvey = true, saved
   };
   const calls = [];
   const reads = [];
+  const posts = [];
   const session = new Map();
   if (signedIn) {
     session.set('artinq.github.access-token.v1', token);
     session.set('artinq.github.user.v1', JSON.stringify({ login: 'farisgue', avatar_url: '', html_url: '' }));
+    if (selected !== null) session.set(surveyKey, selected);
   }
-  class Today extends Date { constructor() { super(2026, 10, 30, 12); } }
+  const surveyOptions = elements.get('survey-options');
+  surveyOptions.querySelector = () => surveyOptions.children.map(label => label.children[0]).find(radio => radio.checked);
+  class Today extends Date { constructor(...args) { super(...(args.length ? args : [2026, 10, 30, 12])); } }
+  function survey(id, date, participantId = refs.participant) {
+    return {
+      'o:id': id, 'o:resource_class': { 'o:id': classIds['artinq:Enquete'] },
+      'dcterms:title': [{ '@value': `Survey ${date}` }],
+      'artinq:hasParticipant': relation(participantId), 'artinq:date': [{ '@value': date }],
+    };
+  }
   const items = {
     [classIds['artinq:Participant']]: hasParticipant ? [participant] : [],
     [classIds['artinq:Enquete']]: hasSurvey ? [
-      { 'o:id': refs.survey + 1, 'artinq:hasParticipant': relation(refs.participant), 'artinq:date': [{ '@value': '2026-11-29' }] },
-      { 'o:id': refs.survey, 'artinq:hasParticipant': relation(String(refs.participant)), 'artinq:date': [{ '@value': '2026-11-30' }] },
+      survey(olderSurveyId, '2026-11-25'),
+      survey(foreignSurveyId, '2026-12-01', refs.participant + 15),
+      survey(refs.survey, '2026-11-30', String(refs.participant)),
     ] : [],
-    [classIds['artinq:Exercice']]: [{ 'o:id': refs.exercise, 'dcterms:title': [{ '@value': 'Exercice 2.b' }] }],
-    [classIds['artinq:Tache']]: [taskItem('M7', refs.survey + 9), taskItem('M0', refs.survey, refs.exercise + 9), taskItem('XX'), ...saved],
+    [classIds['artinq:Exercice']]: Array.from({ length: exerciseCount }, (_, index) => ({
+      'o:id': index === 0 ? refs.exercise : refs.exercise + 200 + index,
+      'dcterms:title': [{ '@value': index === 0 ? 'Exercice 2.b' : `Exercice ${index + 2}` }],
+    })),
+    [classIds['artinq:Tache']]: [taskItem('M7', refs.survey + 9), taskItem('M0', refs.survey, refs.exercise + 100), taskItem('XX'),
+      ...saved.map(item => ({ ...item, 'o:resource_class': { 'o:id': classIds['artinq:Tache'] } }))],
   };
   const context = vm.createContext({
     URL, Date: Today,
     document: {
       getElementById: id => elements.get(id),
-      querySelector: selector => dashboard ? elements.get(selector.slice(1)) : null,
+      querySelector: selector => (dashboard && selector === '#survey-progress') || (management && selector === '#survey-management')
+        ? elements.get(selector.slice(1)) : null,
       querySelectorAll: () => [], createElement: () => element(),
     },
-    localStorage: { getItem: () => null },
-    sessionStorage: { getItem: key => session.get(key) ?? null, removeItem: key => session.delete(key) },
+    localStorage: { getItem: () => null, setItem() { assert.fail('Survey selection must use session storage'); } },
+    sessionStorage: {
+      getItem: key => session.get(key) ?? null, removeItem: key => session.delete(key), setItem: (key, value) => session.set(key, value),
+    },
     window: speech,
     async fetch(url, options) {
-      assert.equal(options.method, 'GET', 'Startup may only read from Omeka');
       assert.equal(url.origin + url.pathname, 'https://artificialinquiries-2b.vercel.app/api/omeka-proxy');
-      assert.equal(options.headers.Authorization, undefined);
       const resource = url.searchParams.get('resource');
+      if (options.method === 'POST' && management) {
+        assert.equal(resource, 'items');
+        assert.equal(options.headers.Authorization, `Bearer ${token}`);
+        const data = JSON.parse(options.body);
+        posts.push(data);
+        const result = { ...data, 'o:id': 996 + posts.length };
+        items[classIds['artinq:Enquete']].push(result);
+        return { ok: true, json: async () => result };
+      }
+      assert.equal(options.method, 'GET', 'Startup may only read from Omeka');
+      assert.equal(options.headers.Authorization, undefined);
       reads.push(resource);
       let data = [];
       if (url.searchParams.get('page') === '1') {
         if (resource === 'resource_classes') data = Object.entries(classIds).map(([term, id]) => ({ 'o:term': term, 'o:id': id }));
-        else if (resource === 'properties') data = ['dcterms:title', 'foaf:account', 'foaf:accountServiceHomepage']
-          .map((term, index) => ({ 'o:term': term, 'o:id': index + 601 }));
+        else if (resource === 'properties') data = propertyTerms.map(term => ({ 'o:term': term, 'o:id': propertyIds[term] }));
+        else if (resource === 'resource_templates') data = [{ 'o:id': surveyTemplateId, 'o:label': 'Artificial Inquiries – Enquête' }];
         else if (resource === 'items') {
           const classId = url.searchParams.get('resource_class_id');
           data = classId ? items[classId] : Object.values(items).flat();
@@ -131,7 +170,7 @@ function setup({ signedIn = true, hasParticipant = true, hasSurvey = true, saved
       const result = await create();
       if (dashboard) {
         const classId = classIds['artinq:Tache'];
-        items[classId].push({ ...taskItem(data.identifier), 'o:resource_class': { 'o:id': classId } });
+        items[classId].push({ ...taskItem(data.identifier, session.get(surveyKey)), 'o:resource_class': { 'o:id': classId } });
       }
       return result;
     },
@@ -140,7 +179,14 @@ function setup({ signedIn = true, hasParticipant = true, hasSurvey = true, saved
   vm.runInContext('createExercise2bTask = createTaskStub;', context);
   const control = (id, suffix) => elements.get(`exercise2b-${id}-${suffix}`);
   return {
-    cards, calls, reads, control, elements,
+    cards, calls, reads, posts, control, elements, session,
+    surveyRows: () => surveyOptions.children,
+    async chooseSurvey(id) {
+      const radios = surveyOptions.children.map(label => label.children[0]);
+      for (const radio of radios) radio.checked = radio.value === String(id);
+      await radios.find(radio => radio.checked).dispatch('change');
+      await elements.get('survey-selection-form').dispatch('submit');
+    },
     ready: () => new Promise(resolve => setImmediate(resolve)),
     click: id => control(id, 'save').dispatch('click'),
     fill(id) { for (const [suffix, value] of Object.entries(fields)) control(id, suffix).value = value; },
@@ -251,7 +297,7 @@ test('does not create a Participant or survey when one is missing during initial
     assert.deepEqual(ui.calls, []);
     assert.equal(ui.elements.get('exercise2b-load-status').textContent, '');
     assert.match(ui.progress(), /0 \/ 32/);
-    assert.equal(ui.control('K0', 'save').disabled, false);
+    assert.equal(ui.control('K0', 'save').disabled, true);
   }
 });
 
@@ -421,4 +467,114 @@ test('saves dictated text through the existing form and ignores late recognition
   recognition.end();
   assert.equal(ui.control('M4', 'title-fr').value, ui.calls[0].titleFr);
   assert.equal(mic.disabled, true);
+});
+
+test('lists only the participant’s surveys in descending date order and requires an explicit selection', async () => {
+  const ui = setup({ management: true, dashboard: true, selected: null, exerciseCount: 16 });
+  await ui.ready();
+  const rows = ui.surveyRows();
+  assert.deepEqual(rows.map(row => row.children[0].value), [String(refs.survey), String(olderSurveyId)]);
+  assert.deepEqual(rows.map(row => row.children[1].children[0].textContent), ['30/11/2026', '25/11/2026']);
+  assert.ok(rows.every(row => row.htmlFor === row.children[0].id && !row.children[0].checked));
+  assert.equal(ui.elements.get('survey-use').disabled, true);
+  assert.equal(ui.session.has(surveyKey), false);
+  assert.equal(ui.control('K0', 'save').disabled, true);
+  assert.equal(ui.elements.get('survey-progress-groups').hidden, true);
+  assert.deepEqual(ui.posts, []);
+
+  await ui.chooseSurvey(refs.survey);
+  await ui.ready();
+  assert.equal(ui.session.get(surveyKey), String(refs.survey));
+  assert.equal(ui.surveyRows()[0].dataset.current, 'true');
+  assert.equal(ui.control('K0', 'status').textContent, 'Déjà enregistrée / Already saved');
+  assert.match(ui.progress(), /1 \/ 32/);
+  assert.equal(ui.elements.get('survey-progress-status').textContent, 'Progression / Progress: 1 / 16');
+  assert.deepEqual(ui.posts, []);
+
+  await ui.chooseSurvey(olderSurveyId);
+  await ui.ready();
+  assert.equal(ui.session.get(surveyKey), String(olderSurveyId));
+  assert.equal(ui.surveyRows()[1].dataset.current, 'true');
+  assert.equal(ui.control('K0', 'save').disabled, false);
+  assert.equal(ui.control('K0', 'title-fr').value, '');
+  assert.match(ui.progress(), /0 \/ 32/);
+  assert.equal(ui.elements.get('survey-progress-status').textContent, 'Progression / Progress: 0 / 16');
+  assert.deepEqual(ui.posts, []);
+});
+
+test('restores a valid stored survey and clears a stored survey that belongs to another account', async () => {
+  const restored = setup({ management: true, dashboard: true, selected: String(olderSurveyId), exerciseCount: 16 });
+  await restored.ready();
+  assert.equal(restored.surveyRows()[1].children[0].checked, true);
+  assert.equal(restored.elements.get('survey-progress-status').textContent, 'Progression / Progress: 0 / 16');
+  assert.match(restored.elements.get('survey-management-status').textContent, /2026-11-25/);
+  assert.deepEqual(restored.posts, []);
+
+  const foreign = setup({ management: true, dashboard: true, selected: String(foreignSurveyId) });
+  await foreign.ready();
+  assert.equal(foreign.session.has(surveyKey), false);
+  assert.equal(foreign.surveyRows().some(row => row.children[0].checked), false);
+  assert.equal(foreign.control('K0', 'save').disabled, true);
+  assert.equal(foreign.elements.get('survey-progress-groups').hidden, true);
+  assert.deepEqual(foreign.posts, []);
+});
+
+test('creates an explicitly requested survey with the existing RDF structure and selects it for both views', async () => {
+  const ui = setup({ management: true, dashboard: true, exerciseCount: 16 });
+  await ui.ready();
+  assert.equal(ui.control('K0', 'save').disabled, true);
+  await ui.elements.get('survey-new').dispatch('click');
+  const form = ui.elements.get('survey-create-form');
+  const date = ui.elements.get('survey-create-date');
+  assert.equal(form.hidden, false);
+  assert.equal(date.value, '2026-11-30');
+  assert.equal(date.focused, true);
+  date.value = '2026-02-30';
+  await form.dispatch('submit');
+  assert.match(ui.elements.get('survey-management-status').textContent, /date valide/);
+  assert.deepEqual(ui.posts, []);
+  date.value = '2026-12-02';
+  await form.dispatch('submit');
+  await ui.ready();
+  assert.deepEqual(ui.posts, [{
+    'o:resource_class': { 'o:id': classIds['artinq:Enquete'] },
+    'o:resource_template': { 'o:id': surveyTemplateId },
+    'o:is_public': true,
+    'dcterms:title': [{ type: 'literal', property_id: propertyIds['dcterms:title'], '@value': 'Enquête faite par farisgue le 02-12-2026' }],
+    'artinq:date': [{ type: 'literal', property_id: propertyIds['artinq:date'], '@value': '2026-12-02' }],
+    'artinq:hasParticipant': [{ type: 'resource:item', property_id: propertyIds['artinq:hasParticipant'], value_resource_id: refs.participant }],
+  }]);
+  assert.equal(ui.session.get(surveyKey), '997');
+  assert.equal(ui.surveyRows()[0].children[0].checked, true);
+  assert.equal(form.hidden, true);
+  assert.match(ui.progress(), /0 \/ 32/);
+  assert.equal(ui.control('K0', 'save').disabled, false);
+  assert.equal(ui.elements.get('survey-progress-status').textContent, 'Progression / Progress: 0 / 16');
+});
+
+test('offering the default date selects an existing survey without duplication', async () => {
+  const ui = setup({ management: true, selected: null });
+  await ui.ready();
+  await ui.elements.get('survey-new').dispatch('click');
+  await ui.elements.get('survey-create-form').dispatch('submit');
+  await ui.ready();
+  assert.equal(ui.session.get(surveyKey), String(refs.survey));
+  assert.equal(ui.surveyRows().length, 2);
+  assert.deepEqual(ui.posts, []);
+});
+
+test('shows an empty state without creating a survey and blocks writes when signed out', async () => {
+  const empty = setup({ management: true, hasSurvey: false, selected: null });
+  await empty.ready();
+  assert.equal(empty.elements.get('survey-management-status').textContent, 'Vous n’avez aucune enquête. / You have no surveys.');
+  assert.equal(empty.elements.get('survey-selection-list').hidden, true);
+  assert.deepEqual(empty.posts, []);
+
+  const signedOut = setup({ management: true, signedIn: false });
+  await signedOut.ready();
+  await signedOut.elements.get('survey-create-form').dispatch('submit');
+  assert.equal(signedOut.elements.get('survey-management-status').textContent, 'Connectez-vous pour consulter vos enquêtes. / Sign in to view your surveys.');
+  assert.equal(signedOut.elements.get('survey-management-controls').hidden, true);
+  assert.deepEqual(signedOut.reads, []);
+  assert.deepEqual(signedOut.posts, []);
 });

@@ -77,6 +77,27 @@
       <p class="hint">Exercise CRUD uses only the configured local Omeka API keys.</p>
       <p id="exercise-count" class="hint">Configure local Omeka, then load exercises.</p><div id="exercises" class="task-grid"></div>
     </section>
+    <section id="survey-management" class="panel" aria-labelledby="survey-management-heading">
+      <h2 id="survey-management-heading"><span lang="fr">Mes enquêtes</span> / My surveys</h2>
+      <p id="survey-management-status" role="status"></p>
+      <div id="survey-management-controls" hidden>
+        <form id="survey-selection-form">
+          <fieldset id="survey-selection-list" class="survey-selection-list" hidden>
+            <legend><span lang="fr">Choisir une enquête</span> / Choose a survey</legend>
+            <div id="survey-options" class="survey-options"></div>
+          </fieldset>
+          <div class="actions auth-actions">
+            <button type="submit" id="survey-use" data-survey-control disabled><span lang="fr">Utiliser cette enquête</span> / Use this survey</button>
+            <button type="button" class="secondary" id="survey-new" data-survey-control aria-expanded="false" aria-controls="survey-create-form"><span lang="fr">Nouvelle enquête</span> / New survey</button>
+          </div>
+        </form>
+        <form id="survey-create-form" class="survey-create-form" hidden>
+          <label for="survey-create-date">Date de l’enquête / Survey date</label>
+          <input type="date" id="survey-create-date" required>
+          <div class="actions"><button type="submit" id="survey-create" data-survey-control><span lang="fr">Créer</span> / Create</button></div>
+        </form>
+      </div>
+    </section>
     <section id="survey-progress" class="panel" aria-labelledby="survey-progress-heading">
       <h2 id="survey-progress-heading"><span lang="fr">Parcours de l’enquête</span> / Survey progress</h2>
       <p id="survey-progress-status" role="status"></p>
@@ -98,6 +119,7 @@
       <p class="hint"><span lang="fr">Vous restez responsable de la réalisation de la tâche.</span> / You remain responsible for carrying out the task.</p>
       <p id="exercise2b-progress" role="status"></p>
       <p id="exercise2b-auth" class="hint" hidden><span lang="fr">Connectez-vous avec GitHub pour enregistrer dans la base commune.</span> / Sign in with GitHub to save to the common database.</p>
+      <p id="exercise2b-survey-required" class="hint" hidden><span lang="fr">Choisissez ou créez une enquête pour enregistrer vos tâches.</span> / Choose or create a survey to save your tasks.</p>
       <p id="exercise2b-load-status" class="hint" role="status"></p>
       <p id="exercise2b-dictation-unavailable" class="hint" hidden><span lang="fr">Dictée vocale non disponible dans ce navigateur.</span> / Voice dictation is not available in this browser.</p>
       <div id="exercise2b-tasks" class="exercise2b-tasks"></div>

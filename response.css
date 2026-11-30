@@ -22,3 +22,12 @@
 .survey-progress-marker{display:inline-block;width:1.5em;color:#56667a}
 [data-state=completed] .survey-progress-marker{color:#225c3c}
 @media(max-width:640px){.survey-progress-grid{grid-template-columns:1fr}}
+.survey-selection-list{min-width:0;margin:0;padding:0;border:0}
+.survey-selection-list legend{font-weight:600;margin-bottom:.5rem}
+.survey-options{display:grid;gap:.45rem}
+.survey-option{flex-direction:row;align-items:flex-start;gap:.65rem;padding:.55rem .75rem;border:1px solid #d9e1ec;border-radius:8px;cursor:pointer}
+.survey-option[data-current=true]{border-color:#35618e;background:#eef5fc}
+.survey-option input{width:auto;margin:.2rem 0 0}
+.survey-option span{overflow-wrap:anywhere}
+.survey-option .hint{display:block;font-weight:400}
+.survey-create-form{display:grid;gap:.45rem;max-width:22rem;margin-top:1rem}

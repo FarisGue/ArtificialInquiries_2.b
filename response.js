@@ -26,6 +26,7 @@ const CAS_PENDING_KEY = 'artinq.cas.pending.v1';
 const CAS_AUTHENTICATED_KEY = 'cas_authenticated';
 const CAS_USER_KEY = 'cas_user';
 const CAS_ATTRIBUTES_KEY = 'cas_attributes';
+const CURRENT_SURVEY_KEY = 'artinq_current_survey_id';
 const COMMON_OMEKA_PROXY = 'https://artificialinquiries-2b.vercel.app/api/omeka-proxy';
 const COMMON_OMEKA_RESOURCES = new Set(['items', 'resource_classes', 'properties', 'resource_templates', 'vocabularies']);
 const OMEKA_CRUD_CONFIG_MESSAGE = 'Omeka configuration required. Please configure the Omeka base URL and API keys before creating or modifying tasks.';
@@ -826,18 +827,29 @@ async function ensureAuthenticatedParticipant() {
 
   return serializeOmekaOperation(lockName, findOrCreate);
 }
-async function ensureCurrentSurvey() {
+function todaySurveyDate() {
+  const today = new Date();
+  const year = String(today.getFullYear()).padStart(4, '0');
+  const month = String(today.getMonth() + 1).padStart(2, '0');
+  const day = String(today.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function isSurveyDate(date) {
+  if (typeof date !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const timestamp = Date.parse(date);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date;
+}
+
+async function ensureCurrentSurvey(date = todaySurveyDate()) {
+  if (!isSurveyDate(date)) throw new Error('Enter a valid survey date.');
   const identity = getAuthenticatedParticipantIdentity();
   const participant = await ensureAuthenticatedParticipant();
   if (!participant) return null;
   const participantId = participant['o:id'];
   if (!participantId) throw new Error('The Participant item has no Omeka ID.');
 
-  const today = new Date();
-  const year = String(today.getFullYear()).padStart(4, '0');
-  const month = String(today.getMonth() + 1).padStart(2, '0');
-  const day = String(today.getDate()).padStart(2, '0');
-  const date = `${year}-${month}-${day}`;
+  const [year, month, day] = date.split('-');
   const lockName = `artinq:survey:${COMMON_OMEKA_PROXY}:${participantId}:${date}`;
   const checkContext = () => {
     const current = getAuthenticatedParticipantIdentity();
@@ -913,13 +925,15 @@ async function createExercise2bTask(taskData) {
   }
 
   const identity = getAuthenticatedParticipantIdentity();
+  const selectedId = readCurrentSurveyId();
   const checkContext = () => {
     const current = getAuthenticatedParticipantIdentity();
     if (current?.account !== identity?.account || current?.service !== identity?.service) {
       throw new Error('The authenticated identity changed during Exercise 2.b task creation.');
     }
+    if (readCurrentSurveyId() !== selectedId) throw new Error('The selected survey changed during Exercise 2.b task creation.');
   };
-  const survey = await ensureCurrentSurvey();
+  const survey = await getSelectedSurvey();
   if (!survey) throw new Error('A current survey is required to create an Exercise 2.b task.');
   const surveyId = survey['o:id'];
   if (!surveyId) throw new Error('The current survey item has no Omeka ID.');
@@ -1109,31 +1123,49 @@ function linksToOmekaItem(values, id) {
   return Array.isArray(values) && values.some(value => omekaItemReference(value) === String(id));
 }
 
-async function findCurrentSurveyReadOnly(identity = getAuthenticatedParticipantIdentity(), commonClasses) {
-  if (!identity) return null;
-  const participant = await findAuthenticatedParticipant(identity);
-  if (!participant?.['o:id']) return null;
+function surveyDateOf(survey) {
+  return survey['artinq:date']?.find(value => isSurveyDate(value['@value']))?.['@value'] ?? '';
+}
 
-  const now = new Date();
-  const date = `${String(now.getFullYear()).padStart(4, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  commonClasses ??= (await discover({ forTasks: false })).classes;
+async function loadParticipantSurveys() {
+  if (!exercise2bGithubConnected()) return [];
+  const participant = await findAuthenticatedParticipant();
+  if (!participant?.['o:id']) return [];
+  const { classes: commonClasses } = await discover({ forTasks: false });
   const surveyClassId = commonClasses.get('artinq:Enquete');
   if (!surveyClassId) throw new Error('The artinq:Enquete class was not found in Omeka.');
   const surveys = await allCommonOmeka('items', { resource_class_id: surveyClassId });
-  return surveys.find(item =>
-    linksToOmekaItem(item['artinq:hasParticipant'], participant['o:id']) &&
-    item['artinq:date']?.some(value => value['@value'] === date)
-  ) ?? null;
+  return surveys.filter(survey => survey['o:id'] && linksToOmekaItem(survey['artinq:hasParticipant'], participant['o:id']))
+    .sort((a, b) => surveyDateOf(b).localeCompare(surveyDateOf(a)));
 }
 
-async function loadExistingExercise2bTasks() {
-  const saved = new Map();
+function readCurrentSurveyId() {
+  try { return sessionStorage.getItem(CURRENT_SURVEY_KEY); }
+  catch { return null; }
+}
+
+function setCurrentSurvey(survey) {
+  if (!survey) { sessionStorage.removeItem(CURRENT_SURVEY_KEY); return; }
+  const id = String(survey['o:id']);
+  if (!/^[1-9]\d*$/.test(id)) throw new Error('The survey item has no valid Omeka ID.');
+  sessionStorage.setItem(CURRENT_SURVEY_KEY, id);
+}
+
+async function getSelectedSurvey() {
+  const id = readCurrentSurveyId();
   const identity = getAuthenticatedParticipantIdentity();
-  if (!identity) return saved;
-  const { classes: commonClasses } = await discover({ forTasks: false });
-  const survey = await findCurrentSurveyReadOnly(identity, commonClasses);
+  if (!id || !exercise2bGithubConnected()) return null;
+  const surveys = await loadParticipantSurveys();
+  if (readCurrentSurveyId() !== id || !exercise2bGithubConnected() ||
+      getAuthenticatedParticipantIdentity()?.account !== identity?.account) return null;
+  return surveys.find(survey => String(survey['o:id']) === id) ?? null;
+}
+
+async function loadExistingExercise2bTasks(survey) {
+  const saved = new Map();
   if (!survey?.['o:id']) return saved;
 
+  const { classes: commonClasses } = await discover({ forTasks: false });
   const exercise = await findExercise2b();
   const classId = commonClasses.get('artinq:Tache');
   if (!classId) throw new Error('The artinq:Tache class was not found in Omeka.');
@@ -1146,6 +1178,167 @@ async function loadExistingExercise2bTasks() {
     }
   }
   return saved;
+}
+
+let availableParticipantSurveys = [];
+let surveyManagementRequest = 0;
+
+function readSurveyChoice() {
+  return $('survey-options').querySelector('input:checked')?.value;
+}
+
+function updateSurveyUseButton() {
+  $('survey-use').disabled = $('survey-create').disabled || !readSurveyChoice();
+}
+
+function surveyTitleOf(survey) {
+  return survey['dcterms:title']?.find(value => typeof value['@value'] === 'string' && value['@value'].trim())?.['@value'] ||
+    survey['o:title'] || 'Enquête / Survey';
+}
+
+function renderParticipantSurveys() {
+  const options = $('survey-options');
+  const selectedId = readCurrentSurveyId();
+  options.replaceChildren();
+  for (const survey of availableParticipantSurveys) {
+    const id = String(survey['o:id']);
+    const label = document.createElement('label');
+    label.className = 'survey-option';
+    label.htmlFor = `survey-choice-${id}`;
+    label.dataset.current = String(id === selectedId);
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'survey-choice';
+    radio.id = label.htmlFor;
+    radio.value = id;
+    radio.checked = id === selectedId;
+    radio.addEventListener('change', updateSurveyUseButton);
+    const text = document.createElement('span');
+    text.textContent = surveyTitleOf(survey);
+    const date = surveyDateOf(survey);
+    if (date) {
+      const time = document.createElement('time');
+      time.className = 'hint';
+      time.dateTime = date;
+      time.textContent = date.split('-').reverse().join('/');
+      text.append(time);
+    }
+    label.append(radio, text);
+    options.append(label);
+  }
+  $('survey-selection-list').hidden = !availableParticipantSurveys.length;
+  updateSurveyUseButton();
+  const status = $('survey-management-status');
+  const selected = availableParticipantSurveys.find(survey => String(survey['o:id']) === selectedId);
+  if (selected) {
+    status.textContent = `Enquête courante / Current survey: ${surveyTitleOf(selected)}`;
+  } else {
+    status.textContent = availableParticipantSurveys.length ? 'Choisissez ou créez une enquête. / Choose or create a survey.' :
+      'Vous n’avez aucune enquête. / You have no surveys.';
+  }
+}
+
+async function initializeSurveyManagement() {
+  const requestId = ++surveyManagementRequest;
+  const status = $('survey-management-status');
+  const controls = $('survey-management-controls');
+  controls.hidden = true;
+  availableParticipantSurveys = [];
+  $('survey-options').replaceChildren();
+  $('survey-create-form').hidden = true;
+  $('survey-new').setAttribute('aria-expanded', 'false');
+  $('survey-create').disabled = false;
+  $('survey-new').disabled = false;
+  if (!exercise2bGithubConnected()) {
+    status.textContent = 'Connectez-vous pour consulter vos enquêtes. / Sign in to view your surveys.';
+    return;
+  }
+  status.textContent = 'Chargement des enquêtes... / Loading surveys...';
+  try {
+    const surveys = await loadParticipantSurveys();
+    if (requestId !== surveyManagementRequest) return;
+    availableParticipantSurveys = surveys;
+    const selectedId = readCurrentSurveyId();
+    if (selectedId && !surveys.some(survey => String(survey['o:id']) === selectedId)) setCurrentSurvey(null);
+    renderParticipantSurveys();
+    controls.hidden = false;
+  } catch {
+    if (requestId === surveyManagementRequest) {
+      status.textContent = 'Impossible de charger vos enquêtes. / Could not load your surveys.';
+    }
+  }
+}
+
+function refreshSelectedSurveyViews() {
+  void loadSurveyProgress();
+  if ($('exercise2b-task-template')?.content) void initializeExercise2bTasks();
+}
+
+function selectParticipantSurvey(survey) {
+  const changed = String(survey['o:id']) !== readCurrentSurveyId();
+  setCurrentSurvey(survey);
+  renderParticipantSurveys();
+  if (changed) refreshSelectedSurveyViews();
+}
+
+function useSelectedParticipantSurvey(event) {
+  event.preventDefault();
+  if ($('survey-use').disabled || !exercise2bGithubConnected()) return;
+  const id = readSurveyChoice();
+  const survey = availableParticipantSurveys.find(survey => String(survey['o:id']) === id);
+  if (!survey) return;
+  try { selectParticipantSurvey(survey); }
+  catch { $('survey-management-status').textContent = 'Impossible de sélectionner cette enquête. / Could not select this survey.'; }
+}
+
+function toggleNewParticipantSurvey() {
+  const form = $('survey-create-form');
+  const opened = form.hidden;
+  form.hidden = !opened;
+  $('survey-new').setAttribute('aria-expanded', String(opened));
+  if (opened) {
+    $('survey-create-date').value = todaySurveyDate();
+    $('survey-create-date').focus();
+  }
+}
+
+async function createParticipantSurveyFromForm(event) {
+  event.preventDefault();
+  const button = $('survey-create');
+  if (button.disabled || !exercise2bGithubConnected()) return;
+  const status = $('survey-management-status');
+  const date = $('survey-create-date').value;
+  if (!isSurveyDate(date)) {
+    status.textContent = 'Saisissez une date valide. / Enter a valid date.';
+    return;
+  }
+  const requestId = surveyManagementRequest;
+  button.disabled = true;
+  $('survey-new').disabled = true;
+  updateSurveyUseButton();
+  status.textContent = 'Sélection de l’enquête... / Selecting survey...';
+  try {
+    const survey = await ensureCurrentSurvey(date);
+    if (requestId !== surveyManagementRequest || !exercise2bGithubConnected()) return;
+    if (!survey?.['o:id']) throw new Error('Survey was not returned by Omeka.');
+    if (!availableParticipantSurveys.some(item => String(item['o:id']) === String(survey['o:id']))) {
+      availableParticipantSurveys.push(survey);
+      availableParticipantSurveys.sort((a, b) => surveyDateOf(b).localeCompare(surveyDateOf(a)));
+    }
+    selectParticipantSurvey(survey);
+    $('survey-create-form').hidden = true;
+    $('survey-new').setAttribute('aria-expanded', 'false');
+  } catch {
+    if (requestId === surveyManagementRequest) {
+      status.textContent = 'Impossible de créer ou sélectionner l’enquête. / Could not create or select the survey.';
+    }
+  } finally {
+    if (requestId === surveyManagementRequest) {
+      button.disabled = false;
+      $('survey-new').disabled = false;
+      updateSurveyUseButton();
+    }
+  }
 }
 
 const EXERCISE_APP_LINKS = new Map([
@@ -1225,16 +1418,15 @@ async function loadSurveyProgress() {
     return;
   }
 
-  const identity = getAuthenticatedParticipantIdentity();
   status.textContent = 'Chargement du parcours... / Loading survey progress...';
   try {
-    const { classes: commonClasses } = await discover({ forTasks: false });
-    const survey = await findCurrentSurveyReadOnly(identity, commonClasses);
+    const survey = await getSelectedSurvey();
     if (requestId !== surveyProgressRequest) return;
     if (!survey?.['o:id']) {
-      status.textContent = 'Aucune enquête trouvée pour aujourd’hui. / No survey found for today.';
+      status.textContent = 'Choisissez ou créez une enquête pour afficher sa progression. / Choose or create a survey to view its progress.';
       return;
     }
+    const { classes: commonClasses } = await discover({ forTasks: false });
     const exerciseClassId = commonClasses.get('artinq:Exercice');
     if (!exerciseClassId) throw new Error('The artinq:Exercice class was not found in Omeka.');
     const [exercises, items] = await Promise.all([
@@ -1399,7 +1591,7 @@ function markExercise2bTaskSaved(identifier, message) {
 
 async function saveExercise2bTaskFromForm(identifier) {
   const form = exercise2bTaskForms.get(identifier);
-  if (!form || form.button.disabled || !exercise2bGithubConnected()) return;
+  if (!form || form.button.disabled || !exercise2bGithubConnected() || !readCurrentSurveyId()) return;
   const { button, status, fields } = form;
   const { titleFr, titleEn, descriptionFr, descriptionEn } = Object.fromEntries(
     Object.entries(fields).map(([name, field]) => [name, field.value])
@@ -1428,7 +1620,7 @@ async function saveExercise2bTaskFromForm(identifier) {
     }
   } finally {
     if (exercise2bTaskForms.get(identifier) === form) {
-      button.disabled = savedExercise2bTaskIds.has(identifier) || !exercise2bGithubConnected();
+      button.disabled = savedExercise2bTaskIds.has(identifier) || !exercise2bGithubConnected() || !readCurrentSurveyId();
       updateExercise2bMicrophones(form.microphones, savedExercise2bTaskIds.has(identifier));
     }
   }
@@ -1475,12 +1667,16 @@ async function initializeExercise2bTasks() {
   }
 
   const auth = $('exercise2b-auth');
+  const surveyRequired = $('exercise2b-survey-required');
   const loadStatus = $('exercise2b-load-status');
   auth.hidden = exercise2bGithubConnected();
+  surveyRequired.hidden = true;
   updateExercise2bProgress();
   loadStatus.textContent = 'Chargement des tâches enregistrées... / Loading saved tasks...';
+  let survey;
   try {
-    const saved = await loadExistingExercise2bTasks();
+    survey = await getSelectedSurvey();
+    const saved = await loadExistingExercise2bTasks(survey);
     if (exercise2bTaskForms !== forms) return;
     for (const [identifier, item] of saved) {
       const fields = forms.get(identifier).fields;
@@ -1498,16 +1694,17 @@ async function initializeExercise2bTasks() {
   }
   const canSave = exercise2bGithubConnected();
   auth.hidden = canSave;
+  surveyRequired.hidden = !canSave || Boolean(survey);
   for (const [identifier, { button, microphones }] of forms) {
     const saved = savedExercise2bTaskIds.has(identifier);
-    button.disabled = !canSave || saved;
+    button.disabled = !canSave || !survey || saved;
     updateExercise2bMicrophones(microphones, saved);
   }
 }
 async function run(action) {
   if (busy) return;
   busy = true;
-  const controls = Array.from(document.querySelectorAll('button:not([data-exercise2b-save]):not(.exercise2b-mic), #config-form input, #config-form select'));
+  const controls = Array.from(document.querySelectorAll('button:not([data-exercise2b-save]):not(.exercise2b-mic):not([data-survey-control]), #config-form input, #config-form select'));
   controls.forEach(el => { el.disabled = true; });
   try { await action(); }
   catch (error) {
@@ -1571,17 +1768,16 @@ $('login-cas').addEventListener('click', loginWithCas);
 $('logout-cas').addEventListener('click', logoutCas);
 restoreCasSession();
 $('test-common-omeka').addEventListener('click', testCommonOmeka);
-$('logout-github').addEventListener('click', loadSurveyProgress);
-void loadSurveyProgress();
-if ($('exercise2b-task-template')?.content) {
-  let identity = getAuthenticatedParticipantIdentity();
-  for (const id of ['logout-github', 'logout-google', 'logout-cas']) {
-    $(id).addEventListener('click', () => {
-      const current = getAuthenticatedParticipantIdentity();
-      if (current?.account === identity?.account && current?.service === identity?.service) return;
-      identity = current;
-      return initializeExercise2bTasks();
-    });
-  }
-  void initializeExercise2bTasks();
+const hasSurveyManagement = Boolean(document.querySelector?.('#survey-management'));
+if (hasSurveyManagement) {
+  $('survey-selection-form').addEventListener('submit', useSelectedParticipantSurvey);
+  $('survey-new').addEventListener('click', toggleNewParticipantSurvey);
+  $('survey-create-form').addEventListener('submit', createParticipantSurveyFromForm);
+  void initializeSurveyManagement();
 }
+$('logout-github').addEventListener('click', () => {
+  try { setCurrentSurvey(null); } catch { /* The browser may block session storage. */ }
+  if (hasSurveyManagement) void initializeSurveyManagement();
+  refreshSelectedSurveyViews();
+});
+refreshSelectedSurveyViews();

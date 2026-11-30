@@ -14,24 +14,30 @@ const task = {
 };
 const terms = ['dcterms:title', 'dcterms:description', 'artinq:nom', 'dcterms:identifier', 'artinq:porteSur', 'dcterms:isPartOf'];
 
-function setup({ offset = 0, missingTerm, templateLabel = label, existing = [], hasSurvey = true, writable = true } = {}) {
+function setup({ offset = 0, missingTerm, templateLabel = label, existing = [], hasSurvey = true, writable = true, exerciseReady } = {}) {
   const classId = 612 + offset;
   const templateId = 712 + offset;
   const surveyId = 812 + offset;
+  let selectedSurveyId = hasSurvey ? String(surveyId) : null;
   const exerciseId = 912 + offset;
   const propertyIds = Object.fromEntries(terms.map((term, index) => [term, 100 + offset + index]));
   const posts = [];
   const calls = [];
   const items = [...existing];
   const context = vm.createContext({
-    URL, AbortController, setTimeout, clearTimeout, exerciseId,
+    URL, AbortController, setTimeout, clearTimeout, exerciseId, exerciseReady,
     survey: hasSurvey ? { 'o:id': surveyId } : null,
     connection: writable
       ? { base: 'https://omeka.example', mode: 'keys', identity: 'test-identity', credential: 'test-credential' }
       : { base: 'https://omeka.example', mode: 'local' },
     document: { getElementById: () => ({ value: '', dataset: {}, addEventListener() {} }), querySelectorAll: () => [] },
     localStorage: { getItem: () => null },
-    sessionStorage: { getItem: key => writable && key === 'artinq.github.access-token.v1' ? 'test_oauth_token' : null },
+    sessionStorage: {
+      getItem(key) {
+        if (key === 'artinq_current_survey_id') return selectedSurveyId;
+        return writable && key === 'artinq.github.access-token.v1' ? 'test_oauth_token' : null;
+      },
+    },
     window: {},
     calls,
     fetch: async (url, options) => {
@@ -73,11 +79,13 @@ function setup({ offset = 0, missingTerm, templateLabel = label, existing = [], 
   vm.runInContext(source, context);
   vm.runInContext(`
     config = connection;
-    ensureCurrentSurvey = async () => { calls.push('survey'); return survey; };
-    findExercise2b = async () => { calls.push('exercise'); return { 'o:id': exerciseId }; };
+    getSelectedSurvey = async () => { calls.push('survey'); return survey; };
+    ensureCurrentSurvey = async () => { throw new Error('Creating a task must use an explicitly selected survey.'); };
+    findExercise2b = async () => { calls.push('exercise'); await exerciseReady; return { 'o:id': exerciseId }; };
   `, context);
   return {
     posts, calls, classId, templateId, surveyId, exerciseId, propertyIds,
+    setSurveyId: id => { selectedSurveyId = String(id); },
     create: data => {
       context.taskData = data;
       return vm.runInContext('createExercise2bTask(taskData)', context);
@@ -177,4 +185,17 @@ test('requires a current survey and GitHub sign-in', async () => {
   const readOnly = setup({ writable: false });
   await assert.rejects(readOnly.create(task), { message: 'Sign in with GitHub to write to the common Omeka database.' });
   assert.deepEqual(readOnly.posts, []);
+});
+
+test('prevents a task POST when the selected survey changes during preparation', async () => {
+  let finishExerciseLookup;
+  const exerciseReady = new Promise(resolve => { finishExerciseLookup = resolve; });
+  const { create, posts, calls, setSurveyId, surveyId } = setup({ exerciseReady });
+  const pending = create(task);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['survey', 'exercise']);
+  setSurveyId(surveyId + 1);
+  finishExerciseLookup();
+  await assert.rejects(pending, { message: 'The selected survey changed during Exercise 2.b task creation.' });
+  assert.deepEqual(posts, []);
 });

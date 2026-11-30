@@ -7,7 +7,7 @@ const source = fs.readFileSync(`${__dirname}/response.js`, 'utf8');
 const surveyLabel = 'Artificial Inquiries – Enquête';
 const today = '2026-11-30';
 class SurveyDate extends Date {
-  constructor() { super(2026, 10, 30, 0, 15); }
+  constructor(...args) { super(...(args.length ? args : [2026, 10, 30, 0, 15])); }
 }
 
 function setup({

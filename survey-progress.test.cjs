@@ -29,6 +29,7 @@ function setup({ signedIn = true, hasSurvey = true, offset = 0, exerciseCount = 
   const classIds = { 'artinq:Participant': 120 + offset, 'artinq:Enquete': 121 + offset, 'artinq:Exercice': 122 + offset, 'artinq:Tache': 123 + offset };
   const participantId = 220 + offset;
   const surveyId = 320 + offset;
+  if (signedIn) session.set('artinq_current_survey_id', String(surveyId));
   const exerciseIds = Array.from({ length: exerciseCount }, (_, index) => 420 + offset + index);
   const classRef = id => ({ 'o:id': id });
   const participant = { 'o:id': participantId, 'o:resource_class': classRef(classIds['artinq:Participant']),
@@ -62,7 +63,7 @@ function setup({ signedIn = true, hasSurvey = true, offset = 0, exerciseCount = 
   );
 
   const requests = [];
-  class Today extends Date { constructor() { super(2026, 10, 30, 12); } }
+  class Today extends Date { constructor(...args) { super(...(args.length ? args : [2026, 10, 30, 12])); } }
   const context = vm.createContext({
     URL, Date: Today,
     document: { getElementById: get, querySelector: selector => get(selector.slice(1)), querySelectorAll: () => [], createElement: node },
@@ -148,7 +149,7 @@ test('shows a sign-in message and makes no request without a GitHub session', as
 test('shows a neutral state when the participant has no survey for today without performing any write', async () => {
   const ui = setup({ hasSurvey: false });
   await ui.ready();
-  assert.equal(ui.get('survey-progress-status').textContent, 'Aucune enquête trouvée pour aujourd’hui. / No survey found for today.');
+  assert.equal(ui.get('survey-progress-status').textContent, 'Choisissez ou créez une enquête pour afficher sa progression. / Choose or create a survey to view its progress.');
   assert.equal(ui.get('survey-progress-groups').hidden, true);
   assert.equal(ui.requests.some(call => call.resource === 'items' && call.classId === 0), false);
 });
