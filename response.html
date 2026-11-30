@@ -77,28 +77,35 @@
       <p class="hint">Exercise CRUD uses only the configured local Omeka API keys.</p>
       <p id="exercise-count" class="hint">Configure local Omeka, then load exercises.</p><div id="exercises" class="task-grid"></div>
     </section>
-    <section class="panel" aria-labelledby="exercise2b-k0-heading">
-      <h2 id="exercise2b-k0-heading"><span lang="fr">Exercice 2.b</span> — All the Things You Could Do</h2>
-      <p><span lang="fr">Identifiant</span> / Identifier: <strong>K0</strong></p>
-      <p class="hint"><span lang="fr">La base Omeka commune exige un compte GitHub autorisé pour l’enregistrement.</span> / Saving to common Omeka requires an authorized GitHub account.</p>
-      <div class="form-grid">
-        <label lang="fr" for="exercise2b-k0-title-fr">Titre de la tâche — Français
-          <input id="exercise2b-k0-title-fr" type="text" lang="fr" required>
-        </label>
-        <label for="exercise2b-k0-title-en">Task title — English
-          <input id="exercise2b-k0-title-en" type="text" lang="en" required>
-        </label>
-        <label lang="fr" for="exercise2b-k0-description-fr">Description — Français
-          <textarea id="exercise2b-k0-description-fr" rows="3" lang="fr" required></textarea>
-        </label>
-        <label for="exercise2b-k0-description-en">Description — English
-          <textarea id="exercise2b-k0-description-en" rows="3" lang="en" required></textarea>
-        </label>
-      </div>
-      <div class="actions auth-actions">
-        <button type="button" id="save-exercise2b-k0"><span lang="fr">Enregistrer K0</span> / Save K0</button>
-      </div>
-      <p id="exercise2b-k0-status" class="hint" role="status" aria-live="polite"></p>
+    <section class="panel" aria-labelledby="exercise2b-heading">
+      <h2 id="exercise2b-heading"><span lang="fr">Exercice 2.b</span> — All the Things You Could Do</h2>
+      <p lang="fr">Saisissez les tâches que vous réalisez actuellement sans LLM mais pour lesquelles un LLM pourrait vous aider.</p>
+      <p>Enter tasks you currently perform without an LLM but for which an LLM could help.</p>
+      <p class="hint"><span lang="fr">Vous restez responsable de la réalisation de la tâche.</span> / You remain responsible for carrying out the task.</p>
+      <p id="exercise2b-progress" role="status"></p>
+      <p id="exercise2b-auth" class="hint" hidden><span lang="fr">Connectez-vous avec GitHub pour enregistrer dans la base commune.</span> / Sign in with GitHub to save to the common database.</p>
+      <p id="exercise2b-load-status" class="hint" role="status"></p>
+      <div id="exercise2b-tasks" class="exercise2b-tasks"></div>
+      <template id="exercise2b-task-template">
+        <details class="exercise2b-task" name="exercise2b-task">
+          <summary><span data-task-id></span><span data-task-status class="hint" role="status"></span></summary>
+          <div class="form-grid exercise2b-task-fields">
+            <div class="exercise2b-field">
+              <label lang="fr">Titre de la tâche — Français<input data-task-field="titleFr" type="text" lang="fr" required></label>
+            </div>
+            <div class="exercise2b-field">
+              <label>Task title — English<input data-task-field="titleEn" type="text" lang="en" required></label>
+            </div>
+            <div class="exercise2b-field">
+              <label lang="fr">Description — Français<textarea data-task-field="descriptionFr" rows="3" lang="fr" required></textarea></label>
+            </div>
+            <div class="exercise2b-field">
+              <label>Description — English<textarea data-task-field="descriptionEn" rows="3" lang="en" required></textarea></label>
+            </div>
+          </div>
+          <button type="button" data-exercise2b-save disabled><span lang="fr">Enregistrer</span> / Save</button>
+        </details>
+      </template>
     </section>
     <details class="panel"><summary>Authentication information</summary><p>Omeka API Keys authenticate API requests using the permissions of the key owner. Local prototype provides anonymous access to public Omeka resources; switch to API Keys to create, edit or delete.</p><p>GitHub, Google, and CAS identify external users independently and do not replace Omeka credentials.</p></details>
     <section class="panel" aria-labelledby="auth-methods-heading"><h2 id="auth-methods-heading">Authentication methods</h2><ul><li>Local Omeka / Guest: Functional</li><li>GitHub OAuth: Functional</li><li>Google OAuth: Functional</li><li>CAS Paris 8: Available when configured</li></ul><p class="hint">Guest must allow your user role to log in via API and allow this page’s origin through CORS. External authentication uses restricted Vercel endpoints where server-side validation is required.</p></section>
