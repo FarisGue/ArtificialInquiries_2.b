@@ -57,13 +57,16 @@ function element(attributes = '') {
     async dispatch(type) { await Promise.all(listeners.get(type).map(callback => callback({ preventDefault() {} }))); },
     setAttribute(name, value) { this[name] = value; },
     focus() { this.focused = true; },
+    showModal() { this.open = true; },
+    close() { this.open = false; },
   };
 }
 
 function setup({
   signedIn = true, hasParticipant = true, hasSurvey = true, saved = [taskItem('K0')],
   create = async () => {}, dashboard = false, speech = {}, management = false,
-  selected = String(refs.survey), exerciseCount = 1,
+  selected = String(refs.survey), exerciseCount = 1, confirm = () => true,
+  mutate = async () => ({ ok: true }),
 } = {}) {
   const elements = new Map(Array.from(html.matchAll(/\bid="([^"]+)"/g), ([, id]) => [id, element()]));
   const cards = [];
@@ -83,7 +86,7 @@ function setup({
         const wrapper = { append: (...children) => children.forEach(child => nodes.set(child.id, child)) };
         nodes.set(`[data-task-field="${field}"]`, { ...element(tags), parentElement: { parentElement: wrapper } });
       }
-      for (const attribute of ['data-task-id', 'data-task-status', 'data-exercise2b-save']) {
+      for (const attribute of ['data-task-id', 'data-task-status', 'data-exercise2b-save', 'data-exercise2b-edit', 'data-exercise2b-delete']) {
         const tags = template.match(new RegExp(`<[^>]*\\b${attribute}\\b[^>]*>`))[0];
         nodes.set(`[${attribute}]`, element(tags));
       }
@@ -93,6 +96,7 @@ function setup({
   const calls = [];
   const reads = [];
   const posts = [];
+  const mutations = [];
   const session = new Map();
   if (signedIn) {
     session.set('artinq.github.access-token.v1', token);
@@ -135,10 +139,29 @@ function setup({
     sessionStorage: {
       getItem: key => session.get(key) ?? null, removeItem: key => session.delete(key), setItem: (key, value) => session.set(key, value),
     },
-    window: speech,
+    window: { ...speech, confirm },
     async fetch(url, options) {
       assert.equal(url.origin + url.pathname, 'https://artificialinquiries-2b.vercel.app/api/omeka-proxy');
       const resource = url.searchParams.get('resource');
+      if (['PATCH', 'DELETE'].includes(options.method)) {
+        assert.equal(resource, 'items');
+        assert.equal(options.headers.Authorization, `Bearer ${token}`);
+        const tasks = items[classIds['artinq:Tache']];
+        const id = Number(url.searchParams.get('id'));
+        const index = tasks.findIndex(item => item['o:id'] === id && item['dcterms:identifier'][0]['@value'] === 'K0');
+        assert.ok(index >= 0);
+        const edits = options.body && JSON.parse(options.body);
+        mutations.push({ method: options.method, id, edits });
+        const response = await mutate();
+        if (!response.ok) return response;
+        if (options.method === 'DELETE') {
+          tasks.splice(index, 1);
+          return response;
+        }
+        const updated = { ...tasks[index], 'dcterms:title': [{ '@language': 'fr', '@value': edits.titleFr }] };
+        tasks[index] = updated;
+        return { ...response, json: async () => updated };
+      }
       if (options.method === 'POST' && management) {
         assert.equal(resource, 'items');
         assert.equal(options.headers.Authorization, `Bearer ${token}`);
@@ -179,7 +202,7 @@ function setup({
   vm.runInContext('createExercise2bTask = createTaskStub;', context);
   const control = (id, suffix) => elements.get(`exercise2b-${id}-${suffix}`);
   return {
-    cards, calls, reads, posts, control, elements, session,
+    cards, calls, reads, posts, mutations, control, elements, session,
     surveyRows: () => surveyOptions.children,
     async chooseSurvey(id) {
       const radios = surveyOptions.children.map(label => label.children[0]);
@@ -225,6 +248,72 @@ test('loads existing K0 in read-only mode, fills its four RDF literals and repor
   assert.ok(ui.reads.length > 0);
   await ui.click('K0');
   assert.deepEqual(ui.calls, []);
+});
+
+test('opens the saved K0 fields for editing and sends exactly one PATCH while processing', async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const ui = setup({ mutate: () => pending });
+  await ui.ready();
+  assert.equal(ui.control('K0', 'edit').hidden, false);
+  assert.equal(ui.control('K0', 'delete').hidden, false);
+  await ui.control('K0', 'edit').dispatch('click');
+  assert.equal(ui.control('K0', 'title-fr').readOnly, false);
+  assert.equal(ui.control('K0', 'save').textContent, 'Enregistrer les modifications / Save changes');
+  ui.control('K0', 'title-fr').value = 'Titre revu';
+  const saving = ui.click('K0');
+  await ui.click('K0');
+  assert.equal(ui.elements.get('exercise2b-processing').open, true);
+  assert.deepEqual(ui.mutations, [{
+    method: 'PATCH', id: refs.task,
+    edits: { titleFr: 'Titre revu', titleEn: fields['title-en'],
+      descriptionFr: fields['description-fr'], descriptionEn: fields['description-en'] },
+  }]);
+  finish({ ok: true });
+  await saving;
+  assert.equal(ui.elements.get('exercise2b-processing').open, false);
+  assert.equal(ui.control('K0', 'title-fr').readOnly, true);
+  assert.match(ui.progress(), /1 \/ 32/);
+});
+
+test('DELETE asks for confirmation, refreshes the task and updates the dashboard and counter', async () => {
+  let confirmed = false;
+  const ui = setup({ dashboard: true, confirm(message) {
+    assert.match(message, /Voulez-vous vraiment supprimer cette tâche \? \/ Are you sure you want to delete this task\?/);
+    return confirmed;
+  } });
+  await ui.ready();
+  await ui.control('K0', 'delete').dispatch('click');
+  assert.deepEqual(ui.mutations, []);
+  confirmed = true;
+  await ui.control('K0', 'delete').dispatch('click');
+  await ui.ready();
+  assert.deepEqual(ui.mutations, [{ method: 'DELETE', id: refs.task, edits: undefined }]);
+  assert.equal(ui.control('K0', 'title-fr').value, '');
+  assert.equal(ui.control('K0', 'save').disabled, false);
+  assert.equal(ui.control('K0', 'edit').hidden, true);
+  assert.equal(ui.control('K0', 'delete').hidden, true);
+  assert.match(ui.progress(), /0 \/ 32/);
+  assert.match(ui.elements.get('survey-progress-status').textContent, /0 \/ 1/);
+  assert.equal(ui.elements.get('exercise2b-processing').open, false);
+});
+
+test('saved tasks with ambiguous survey links stay read-only and failed deletes close the overlay', async () => {
+  const sharedTask = taskItem('K0');
+  sharedTask['dcterms:isPartOf'].push(...relation(foreignSurveyId));
+  const readOnly = setup({ saved: [sharedTask] });
+  await readOnly.ready();
+  assert.equal(readOnly.control('K0', 'edit').hidden, true);
+  assert.equal(readOnly.control('K0', 'delete').hidden, true);
+  await readOnly.control('K0', 'delete').dispatch('click');
+  assert.deepEqual(readOnly.mutations, []);
+
+  const denied = setup({ mutate: async () => ({ ok: false, status: 403 }) });
+  await denied.ready();
+  await denied.control('K0', 'delete').dispatch('click');
+  assert.equal(denied.elements.get('exercise2b-processing').open, false);
+  assert.match(denied.control('K0', 'status').textContent, /Impossible de supprimer/);
+  assert.match(denied.progress(), /1 \/ 32/);
 });
 
 test('saves M4 on click with the original input, updates progress and locks the saved row', async () => {

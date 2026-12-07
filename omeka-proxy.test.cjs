@@ -10,9 +10,40 @@ const testEnvironment = {
   OMEKA_KEY_CREDENTIAL: 'mock secret/&',
   OMEKA_WRITE_GITHUB_USER_IDS: '77, 111',
 };
-const item = { 'o:is_public': true, 'dcterms:title': [{ type: 'literal', '@value': 'Mock task' }] };
+const classes = { 41: 'artinq:Participant', 42: 'artinq:Enquete', 43: 'artinq:Exercice', 44: 'artinq:Tache' };
+const properties = {
+  1: 'dcterms:title', 2: 'dcterms:description', 3: 'artinq:nom', 4: 'dcterms:identifier',
+  5: 'dcterms:isPartOf', 6: 'artinq:porteSur', 7: 'artinq:hasParticipant',
+  8: 'foaf:account', 9: 'foaf:accountServiceHomepage', 10: 'artinq:date', 11: 'dcterms:subject',
+};
+const literal = (property_id, value, language) => ({
+  property_id, type: 'literal', '@value': value, ...(language ? { '@language': language } : {}),
+});
+const link = (property_id, value_resource_id) => [{ property_id, type: 'resource:item', value_resource_id }];
+const classOf = id => ({ 'o:resource_class': { 'o:id': id } });
+const item = {
+  ...classOf(44), 'o:resource_template': { 'o:id': 621 }, 'o:is_public': true,
+  'dcterms:title': [literal(1, 'Titre', 'fr'), literal(1, 'Title', 'en')],
+  'dcterms:description': [literal(2, 'Présentation', 'fr'), literal(2, 'Overview', 'en')],
+  'artinq:nom': [literal(3, 'Titre', 'fr')],
+  'dcterms:identifier': [literal(4, 'K0')],
+  'dcterms:isPartOf': link(5, 401), 'artinq:porteSur': link(6, 411),
+};
+const records = {
+  400: { ...classOf(41), 'foaf:account': [literal(8, 'owner')], 'foaf:accountServiceHomepage': [literal(9, 'GitHub')] },
+  401: { ...classOf(42), 'artinq:hasParticipant': link(7, 400) },
+  402: { ...classOf(41), 'foaf:account': [literal(8, 'other')], 'foaf:accountServiceHomepage': [literal(9, 'GitHub')] },
+  403: { ...classOf(42), 'artinq:hasParticipant': link(7, 402) },
+  411: { ...classOf(43), 'dcterms:title': [literal(1, 'Exercice 2.b')] },
+  412: { ...item, 'dcterms:subject': [literal(11, 'Conserver')], 'o:media': [{ 'o:id': 800 }] },
+  413: { ...item, 'dcterms:isPartOf': link(5, 403) },
+  414: { ...classOf(43), 'dcterms:title': [literal(1, 'Exercice 6')] },
+  415: { ...item, 'artinq:porteSur': link(6, 414) },
+  416: { ...item, 'dcterms:isPartOf': [...link(5, 401), ...link(5, 403)] },
+};
 
-function setup({ env = testEnvironment, githubId = 77, githubStatus = 200, upstreamBody = { 'o:id': 412 }, upstreamStatus = 201 } = {}) {
+function setup({ env = testEnvironment, githubId = 77, githubLogin = 'owner', githubStatus = 200,
+  upstreamBody = { 'o:id': 412 }, upstreamStatus = 201, omekaItems = records } = {}) {
   const calls = [];
   const context = {
     module: { exports: {} }, URL, URLSearchParams, Buffer, AbortSignal, process: { env },
@@ -20,10 +51,24 @@ function setup({ env = testEnvironment, githubId = 77, githubStatus = 200, upstr
       const url = new URL(input);
       calls.push({ url, options });
       if (url.href === 'https://api.github.com/user') {
-        return { ok: githubStatus === 200, status: githubStatus, json: async () => ({ id: githubId }) };
+        return { ok: githubStatus === 200, status: githubStatus, json: async () => ({ id: githubId, login: githubLogin }) };
       }
       assert.equal(url.origin, 'https://humanum-p8.fr');
       assert.ok(url.pathname.startsWith('/omk_artificialinquiries/api/'));
+      const [, resource, id] = url.pathname.match(/\/api\/([^/]+)(?:\/([^/]+))?$/);
+      if (options.method === undefined) {
+        assert.equal(url.searchParams.get('key_identity'), env.OMEKA_KEY_IDENTITY);
+        assert.equal(url.searchParams.get('key_credential'), env.OMEKA_KEY_CREDENTIAL);
+        assert.equal(options.headers.Authorization, undefined);
+        const term = url.searchParams.get('term');
+        const record = resource === 'items' ? omekaItems[id] : resource === 'properties'
+          ? properties[id] && { 'o:term': properties[id] }
+          : classes[id] && { 'o:term': classes[id] };
+        const data = term ? Object.entries(properties).filter(([, value]) => value === term)
+          .map(([propertyId, value]) => ({ 'o:id': Number(propertyId), 'o:term': value }))
+          : record && { ...record, 'o:id': Number(id) };
+        return { ok: Boolean(data), status: data ? 200 : 404, text: async () => JSON.stringify(data) };
+      }
       return {
         ok: upstreamStatus >= 200 && upstreamStatus < 300, status: upstreamStatus,
         text: async () => JSON.stringify(upstreamBody),
@@ -71,13 +116,13 @@ test('GET keeps reads public, forwards pagination and filters client credentials
   assert.equal(calls[0].options.headers.Authorization, undefined);
 });
 
-test('OPTIONS permits only the three configured origins and advertises POST', async () => {
+test('OPTIONS permits only the three configured origins and advertises CRUD', async () => {
   const { run, calls } = setup();
   for (const allowed of [origin, 'http://localhost:5500', 'https://farisgue.github.io']) {
     const response = await run('OPTIONS', '', { headers: { origin: allowed } });
     assert.equal(response.status, 204);
     assert.equal(response.headers.get('Access-Control-Allow-Origin'), allowed);
-    assert.equal(response.headers.get('Access-Control-Allow-Methods'), 'GET, POST, OPTIONS');
+    assert.equal(response.headers.get('Access-Control-Allow-Methods'), 'GET, POST, PATCH, DELETE, OPTIONS');
     assert.equal(response.headers.get('Access-Control-Allow-Headers'), 'Content-Type, Authorization');
   }
   const other = await run('OPTIONS', '', { headers: { origin: 'https://other.example' } });
@@ -86,7 +131,7 @@ test('OPTIONS permits only the three configured origins and advertises POST', as
   assert.equal(calls.length, 0);
 });
 
-test('POST items verifies GitHub and forwards JSON with server-side Omeka credentials only', async () => {
+test('POST creates a task in the GitHub owner’s survey with server-side Omeka credentials only', async () => {
   const { run, calls } = setup();
   const result = await run('POST', 'resource=items&key_identity=fake&key_credential=fake&extra=value', {
     ...authenticated, body: JSON.stringify(item),
@@ -94,8 +139,9 @@ test('POST items verifies GitHub and forwards JSON with server-side Omeka creden
   assert.equal(result.status, 201);
   assert.deepEqual(result.body, { 'o:id': 412 });
   assert.equal(result.headers.has('Link'), false);
-  assert.equal(calls.length, 2);
-  const [github, omeka] = calls;
+  assert.equal(calls.filter(call => call.options.method === 'POST').length, 1);
+  const github = calls[0];
+  const omeka = calls.at(-1);
   assert.equal(github.url.href, 'https://api.github.com/user');
   assert.equal(github.options.headers.Authorization, 'Bearer mock_oauth_token');
   assert.equal(omeka.url.pathname, '/omk_artificialinquiries/api/items');
@@ -114,10 +160,10 @@ test('rejects writes to other resources, unsupported methods and unapproved orig
   const badResource = await run('POST', 'resource=properties', authenticated);
   assert.deepEqual(badResource.body, { error: 'invalid_write_resource' });
   assert.equal(badResource.status, 400);
-  for (const method of ['PATCH', 'DELETE', 'PUT']) {
+  for (const method of ['PUT', 'HEAD']) {
     const result = await run(method);
     assert.equal(result.status, 405);
-    assert.equal(result.headers.get('Allow'), 'GET, POST, OPTIONS');
+    assert.equal(result.headers.get('Allow'), 'GET, POST, PATCH, DELETE, OPTIONS');
   }
   const invalidOrigin = await run('POST', 'resource=items', { headers: { origin: 'null' } });
   assert.equal(invalidOrigin.status, 403);
@@ -165,4 +211,108 @@ test('never returns upstream failure details or successful responses reflecting 
     assert.equal(JSON.stringify(result.body).includes(secret), false);
     assert.equal(JSON.stringify(result.body).includes(encodeURIComponent(secret)), false);
   }
+});
+
+const edits = { titleFr: 'Revu', titleEn: 'Revised', descriptionFr: 'Texte revu', descriptionEn: 'Revised text' };
+const writes = calls => calls.filter(({ options }) => ['POST', 'PATCH', 'DELETE'].includes(options.method));
+
+test('PATCH updates the existing task with its identifier, survey, exercise and other RDF values intact', async () => {
+  const { run, calls } = setup({ upstreamStatus: 200 });
+  const response = await run('PATCH', 'resource=items&id=412', { ...authenticated, body: edits });
+  assert.equal(response.status, 200);
+  const [write] = writes(calls);
+  assert.equal(writes(calls).length, 1);
+  assert.equal(write.options.method, 'PATCH');
+  assert.match(write.url.pathname, /\/items\/412$/);
+  const patch = JSON.parse(write.options.body);
+  for (const term of ['dcterms:identifier', 'dcterms:isPartOf', 'artinq:porteSur', 'dcterms:subject']) {
+    assert.deepEqual(patch[term], records[412][term]);
+  }
+  assert.deepEqual(patch['dcterms:title'], [literal(1, edits.titleFr, 'fr'), literal(1, edits.titleEn, 'en')]);
+  assert.deepEqual(patch['dcterms:description'], [literal(2, edits.descriptionFr, 'fr'), literal(2, edits.descriptionEn, 'en')]);
+  assert.deepEqual(patch['artinq:nom'], [literal(3, edits.titleFr, 'fr')]);
+  assert.equal(patch['o:media'], undefined);
+  assert.equal(patch['o:resource_class'], undefined);
+  assert.equal(patch['o:resource_template'], undefined);
+});
+
+test('PATCH can add translations to legacy tasks with missing RDF fields', async () => {
+  const legacy = { ...records[412], 'dcterms:description': undefined, 'artinq:nom': undefined };
+  const { run, calls } = setup({ upstreamStatus: 200, omekaItems: { ...records, 412: legacy } });
+  assert.equal((await run('PATCH', 'resource=items&id=412', { ...authenticated, body: edits })).status, 200);
+  const patch = JSON.parse(writes(calls)[0].options.body);
+  assert.deepEqual(patch['dcterms:description'], [literal(2, edits.descriptionFr, 'fr'), literal(2, edits.descriptionEn, 'en')]);
+  assert.deepEqual(patch['artinq:nom'], [literal(3, edits.titleFr, 'fr')]);
+});
+
+test('DELETE forwards only the authorized task ID and accepts an empty Omeka response', async () => {
+  const { run, calls } = setup({ upstreamStatus: 204 });
+  const response = await run('DELETE', 'resource=items&id=412', authenticated);
+  assert.equal(response.status, 204);
+  assert.equal(response.body, undefined);
+  assert.equal(writes(calls).length, 1);
+  const [write] = writes(calls);
+  assert.equal(write.options.method, 'DELETE');
+  assert.match(write.url.pathname, /\/items\/412$/);
+  assert.equal(write.options.body, undefined);
+});
+
+test('PATCH and DELETE refuse foreign, ambiguous, missing and non-Ex2b items without sending a write', async () => {
+  for (const id of [400, 401, 411, 413, 415, 416, 999]) {
+    const { run, calls } = setup();
+    for (const method of ['PATCH', 'DELETE']) {
+      const { status, body } = await run(method, `resource=items&id=${id}`, { ...authenticated, body: edits });
+      assert.equal(status, 403, `${method} item ${id}`);
+      assert.deepEqual(body, { error: 'task_write_forbidden' });
+    }
+    assert.deepEqual(writes(calls), []);
+  }
+});
+
+test('PATCH and DELETE require GitHub authorization and a single canonical numeric target', async () => {
+  const { run, calls } = setup();
+  for (const method of ['PATCH', 'DELETE']) {
+    for (const query of ['id=../412', 'id=412&id=413', 'id=9007199254740992', 'id=412/']) {
+      assert.equal((await run(method, `resource=items&${query}`, authenticated)).status, 400);
+    }
+    assert.equal((await run(method, 'resource=items&id=412')).status, 401);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('PATCH rejects edits to the task identity, ownership links and arbitrary Omeka fields', async () => {
+  const { run, calls } = setup();
+  for (const field of ['dcterms:identifier', 'dcterms:isPartOf', 'artinq:porteSur', 'o:resource_class', 'o:id']) {
+    const result = await run('PATCH', 'resource=items&id=412', { ...authenticated, body: { ...edits, [field]: 999 } });
+    assert.equal(result.status, 400);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('POST preserves GitHub Participant and survey creation while preventing forged ownership', async () => {
+  const participant = {
+    ...classOf(41), 'o:resource_template': { 'o:id': 620 }, 'o:is_public': true,
+    'dcterms:title': [literal(1, 'owner - GitHub')],
+    'foaf:account': [literal(8, 'owner')], 'foaf:accountServiceHomepage': [literal(9, 'GitHub')],
+  };
+  const survey = {
+    ...classOf(42), 'o:resource_template': { 'o:id': 622 }, 'o:is_public': true,
+    'dcterms:title': [literal(1, 'Enquête')], 'artinq:date': [literal(10, '2026-12-08')],
+    'artinq:hasParticipant': link(7, 400),
+  };
+  const { run, calls } = setup();
+  for (const body of [participant, survey]) {
+    assert.equal((await run('POST', 'resource=items', { ...authenticated, body })).status, 201);
+  }
+  for (const body of [
+    { ...participant, 'foaf:account': [literal(8, 'other')] },
+    { ...participant, 'dcterms:title': [literal(8, 'other')] },
+    { ...survey, 'artinq:hasParticipant': link(7, 402) },
+    { ...item, 'dcterms:isPartOf': link(5, 403) },
+    { ...item, 'artinq:porteSur': link(6, 414) },
+    { ...item, 'o:id': 413 },
+  ]) {
+    assert.equal((await run('POST', 'resource=items', { ...authenticated, body })).status, 403);
+  }
+  assert.equal(writes(calls).length, 2);
 });

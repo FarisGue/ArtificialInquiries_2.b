@@ -122,6 +122,9 @@
 .exercise2b-mic[aria-pressed=true]{color:white;background:#214b7d;border-color:#214b7d;box-shadow:0 0 0 3px #d39b35}
 .exercise2b-mic-status{grid-column:1/-1;margin:0}
 .exercise2b-task button:disabled{cursor:default}
+#exercise2b-processing{width:fit-content;max-width:calc(100% - 2rem);border-color:#aab8ca;padding:1rem 1.5rem;color:#214b7d}
+#exercise2b-processing::backdrop{background:rgb(24 43 65 / 45%)}
+#exercise2b-processing p{margin:0}
 @media (max-width: 640px) {
   .exercise2b-instructions { grid-template-columns: 1fr; }
   .exercise2b-task summary {

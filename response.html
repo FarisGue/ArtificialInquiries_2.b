@@ -166,6 +166,8 @@
             </div>
           </div>
           <button type="button" data-exercise2b-save disabled><span lang="fr">Enregistrer</span> / Save</button>
+          <button type="button" class="secondary" data-exercise2b-edit hidden>Modifier / Edit</button>
+          <button type="button" class="secondary" data-exercise2b-delete hidden>Supprimer / Delete</button>
         </details>
       </template>
     </section>
@@ -173,6 +175,9 @@
     <section class="panel" aria-labelledby="auth-methods-heading"><h2 id="auth-methods-heading">Authentication methods</h2><ul><li>Local Omeka / Guest: Functional</li><li>GitHub OAuth: Functional</li><li>Google OAuth: Functional</li><li>CAS Paris 8: Available when configured</li></ul><p class="hint">Guest must allow your user role to log in via API and allow this page’s origin through CORS. External authentication uses restricted Vercel endpoints where server-side validation is required.</p></section>
     <details class="panel"><summary>Request debug log (credentials redacted)</summary><pre id="debug">No requests yet.</pre></details>
   </main>
+  <dialog id="exercise2b-processing" aria-labelledby="exercise2b-processing-label">
+    <p id="exercise2b-processing-label" role="status">Traitement en cours… / Processing…</p>
+  </dialog>
   <dialog id="task-dialog" aria-labelledby="form-heading">
     <form id="task-form"><div class="section-heading"><h2 id="form-heading">Create Task</h2><button type="button" id="close-form" class="secondary">Close</button></div>
       <p class="hint">Title and task name are required. Tasks created here are public in Omeka.</p>

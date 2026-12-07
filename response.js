@@ -261,9 +261,9 @@ function getAuthenticatedParticipantIdentity() {
 
 async function commonOmekaRequest(resource, { method = 'GET', params = {}, body } = {}) {
   if (!COMMON_OMEKA_RESOURCES.has(resource)) throw new Error('Unsupported common Omeka resource.');
-  const writing = method === 'POST';
+  const writing = ['POST', 'PATCH', 'DELETE'].includes(method);
   if (method !== 'GET' && !writing) throw new Error('Unsupported common Omeka method.');
-  if (writing && resource !== 'items') throw new Error('Only items can be created in common Omeka.');
+  if (writing && resource !== 'items') throw new Error('Only items can be written in common Omeka.');
   const url = new URL(COMMON_OMEKA_PROXY);
   url.searchParams.set('resource', resource);
 
@@ -272,7 +272,8 @@ async function commonOmekaRequest(resource, { method = 'GET', params = {}, body 
     const token = sessionStorage.getItem(GITHUB_TOKEN_KEY);
     if (!token) throw new Error('Sign in with GitHub to write to the common Omeka database.');
     headers.Authorization = `Bearer ${token}`;
-    headers['Content-Type'] = 'application/json';
+    if (method !== 'DELETE') headers['Content-Type'] = 'application/json';
+    if (method !== 'POST') url.searchParams.set('id', String(params.id));
   }
   for (const [name, value] of Object.entries(params)) {
     if (writing || ['resource', 'key_identity', 'key_credential'].includes(name.toLowerCase()) || value === undefined || value === null) continue;
@@ -282,7 +283,7 @@ async function commonOmekaRequest(resource, { method = 'GET', params = {}, body 
   const response = await fetch(url, {
     method,
     headers,
-    body: writing ? JSON.stringify(body) : undefined,
+    body: writing && method !== 'DELETE' ? JSON.stringify(body) : undefined,
     cache: 'no-store',
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
@@ -294,6 +295,7 @@ async function commonOmekaRequest(resource, { method = 'GET', params = {}, body 
     if (writing && response.status === 503) throw new Error('Common Omeka writes are not configured on Vercel.');
     throw new Error(`Common Omeka request failed (HTTP ${response.status}).`);
   }
+  if (method === 'DELETE') return;
   const data = await response.json();
   if (writing ? !data || typeof data !== 'object' || Array.isArray(data) : !Array.isArray(data)) {
     throw new Error('The common Omeka database returned an unexpected response.');
@@ -1254,6 +1256,7 @@ async function initializeSurveyManagement() {
     return;
   }
   status.textContent = 'Chargement des enquêtes... / Loading surveys...';
+  const endProcessing = beginExercise2bProcessing();
   try {
     const surveys = await loadParticipantSurveys();
     if (requestId !== surveyManagementRequest) return;
@@ -1266,6 +1269,8 @@ async function initializeSurveyManagement() {
     if (requestId === surveyManagementRequest) {
       status.textContent = 'Impossible de charger vos enquêtes. / Could not load your surveys.';
     }
+  } finally {
+    endProcessing();
   }
 }
 
@@ -1317,6 +1322,7 @@ async function createParticipantSurveyFromForm(event) {
   $('survey-new').disabled = true;
   updateSurveyUseButton();
   status.textContent = 'Sélection de l’enquête... / Selecting survey...';
+  const endProcessing = beginExercise2bProcessing();
   try {
     const survey = await ensureCurrentSurvey(date);
     if (requestId !== surveyManagementRequest || !exercise2bGithubConnected()) return;
@@ -1333,6 +1339,7 @@ async function createParticipantSurveyFromForm(event) {
       status.textContent = 'Impossible de créer ou sélectionner l’enquête. / Could not create or select the survey.';
     }
   } finally {
+    endProcessing();
     if (requestId === surveyManagementRequest) {
       button.disabled = false;
       $('survey-new').disabled = false;
@@ -1419,6 +1426,7 @@ async function loadSurveyProgress() {
   }
 
   status.textContent = 'Chargement du parcours... / Loading survey progress...';
+  const endProcessing = beginExercise2bProcessing();
   try {
     const survey = await getSelectedSurvey();
     if (requestId !== surveyProgressRequest) return;
@@ -1446,6 +1454,8 @@ async function loadSurveyProgress() {
     if (requestId === surveyProgressRequest) {
       status.textContent = 'Impossible de charger le parcours de l’enquête. / Could not load survey progress.';
     }
+  } finally {
+    endProcessing();
   }
 }
 
@@ -1579,19 +1589,101 @@ function updateExercise2bMicrophones(microphones, locked) {
   if (microphones.includes(activeExercise2bDictation?.mic)) stopExercise2bDictation(true);
 }
 
-function markExercise2bTaskSaved(identifier, message) {
+let exercise2bProcessingCount = 0;
+let exercise2bWriting = false;
+
+function beginExercise2bProcessing() {
+  const dialog = $('exercise2b-processing');
+  if (++exercise2bProcessingCount === 1) dialog?.showModal?.();
+  return () => {
+    if (--exercise2bProcessingCount === 0) dialog?.close?.();
+  };
+}
+
+function setExercise2bTaskMode(form, mode) {
+  const saved = mode !== 'new';
+  const editing = mode === 'edit';
+  form.editing = editing;
+  form.button.disabled = saved && !editing;
+  form.button.textContent = editing ? 'Enregistrer les modifications / Save changes' : 'Enregistrer / Save';
+  form.edit.hidden = mode !== 'saved' || !form.writable;
+  form.remove.hidden = !saved || !form.writable;
+  for (const field of Object.values(form.fields)) field.readOnly = saved && !editing;
+  updateExercise2bMicrophones(form.microphones, saved && !editing);
+}
+
+function markExercise2bTaskSaved(identifier, message, item) {
   const form = exercise2bTaskForms.get(identifier);
+  form.item = item ?? form.item;
+  form.writable = Boolean(form.item?.['o:id'])
+    && linksToOmekaItem(form.item['dcterms:isPartOf'], form.survey?.['o:id'])
+    && ['dcterms:isPartOf', 'artinq:porteSur'].every(term =>
+      form.item[term]?.length === 1 && omekaItemReference(form.item[term][0]) !== null)
+    && form.survey?.['artinq:hasParticipant']?.length === 1;
   savedExercise2bTaskIds.add(identifier);
-  form.button.disabled = true;
-  for (const field of Object.values(form.fields)) field.readOnly = true;
-  updateExercise2bMicrophones(form.microphones, true);
+  setExercise2bTaskMode(form, 'saved');
   form.status.textContent = message;
   updateExercise2bProgress();
 }
 
+function populateExercise2bTaskFields(form, item) {
+  for (const [prefix, term] of [['title', 'dcterms:title'], ['description', 'dcterms:description']]) {
+    const values = item[term] ?? [];
+    form.fields[prefix + 'Fr'].value = values.find(value => value['@language'] === 'fr')?.['@value']
+      ?? values.find(value => !value['@language'])?.['@value'] ?? '';
+    form.fields[prefix + 'En'].value = values.find(value => value['@language'] === 'en')?.['@value'] ?? '';
+  }
+}
+
+function canWriteExercise2bForm(form) {
+  return !exercise2bWriting && form?.survey && exercise2bGithubConnected()
+    && String(form.survey['o:id']) === readCurrentSurveyId();
+}
+
+async function deleteExercise2bTaskFromForm(identifier) {
+  const form = exercise2bTaskForms.get(identifier);
+  if (!canWriteExercise2bForm(form) || !form.writable) return;
+  if (!window.confirm('Voulez-vous vraiment supprimer cette tâche ? / Are you sure you want to delete this task?')) return;
+  exercise2bWriting = true;
+  stopExercise2bDictation(true);
+  const endProcessing = beginExercise2bProcessing();
+  try {
+    await commonOmekaRequest('items', { method: 'DELETE', params: { id: form.item['o:id'] } });
+    if (exercise2bTaskForms.get(identifier) !== form) return;
+    form.item = null;
+    form.writable = false;
+    savedExercise2bTaskIds.delete(identifier);
+    for (const field of Object.values(form.fields)) field.value = '';
+    setExercise2bTaskMode(form, 'new');
+    updateExercise2bProgress();
+    form.status.textContent = 'Tâche supprimée. / Task deleted.';
+    void loadSurveyProgress();
+    try {
+      const saved = await loadExistingExercise2bTasks(form.survey);
+      if (exercise2bTaskForms.get(identifier) !== form) return;
+      const remaining = saved.get(identifier);
+      if (remaining) {
+        populateExercise2bTaskFields(form, remaining);
+        markExercise2bTaskSaved(identifier, 'Déjà enregistrée / Already saved', remaining);
+      }
+    } catch {
+      if (exercise2bTaskForms.get(identifier) === form) {
+        form.status.textContent = 'Tâche supprimée, mais la liste n’a pas pu être actualisée. / Task deleted, but the list could not be refreshed.';
+      }
+    }
+  } catch {
+    if (exercise2bTaskForms.get(identifier) === form) {
+      form.status.textContent = 'Impossible de supprimer cette tâche. / Could not delete this task.';
+    }
+  } finally {
+    exercise2bWriting = false;
+    endProcessing();
+  }
+}
+
 async function saveExercise2bTaskFromForm(identifier) {
   const form = exercise2bTaskForms.get(identifier);
-  if (!form || form.button.disabled || !exercise2bGithubConnected() || !readCurrentSurveyId()) return;
+  if (!canWriteExercise2bForm(form) || form.button.disabled || (form.editing && !form.writable)) return;
   const { button, status, fields } = form;
   const { titleFr, titleEn, descriptionFr, descriptionEn } = Object.fromEntries(
     Object.entries(fields).map(([name, field]) => [name, field.value])
@@ -1601,27 +1693,41 @@ async function saveExercise2bTaskFromForm(identifier) {
     return;
   }
 
+  exercise2bWriting = true;
+  const endProcessing = beginExercise2bProcessing();
   button.disabled = true;
   updateExercise2bMicrophones(form.microphones, true);
   status.textContent = 'Enregistrement... / Saving...';
   try {
-    await createExercise2bTask({ identifier, titleFr, titleEn, descriptionFr, descriptionEn });
+    const edits = { titleFr, titleEn, descriptionFr, descriptionEn };
+    const item = form.editing
+      ? await commonOmekaRequest('items', { method: 'PATCH', params: { id: form.item['o:id'] }, body: edits })
+      : await createExercise2bTask({ identifier, ...edits });
     if (exercise2bTaskForms.get(identifier) !== form) return;
-    markExercise2bTaskSaved(identifier, `Tâche ${identifier} enregistrée dans Omeka. / Task ${identifier} saved in Omeka.`);
+    markExercise2bTaskSaved(identifier, `Tâche ${identifier} enregistrée dans Omeka. / Task ${identifier} saved in Omeka.`, item);
     void loadSurveyProgress();
   } catch (error) {
     if (exercise2bTaskForms.get(identifier) !== form) return;
     if (error?.message === `Exercise 2.b task ${identifier} already exists for the current survey.`) {
       markExercise2bTaskSaved(identifier, 'Cette tâche existe déjà pour l’enquête courante. / This task already exists for the current survey.');
+      const saved = await loadExistingExercise2bTasks(form.survey).catch(() => null);
+      const item = saved?.get(identifier);
+      if (item && exercise2bTaskForms.get(identifier) === form) {
+        populateExercise2bTaskFields(form, item);
+        markExercise2bTaskSaved(identifier, 'Déjà enregistrée / Already saved', item);
+      }
     } else if (error?.message === 'This GitHub account is not authorized to write to the common Omeka database.') {
       status.textContent = 'Ce compte GitHub n’est pas autorisé à écrire dans la base commune. / This GitHub account cannot write to the common database.';
     } else {
       status.textContent = 'Impossible d’enregistrer cette tâche. / Could not save this task.';
     }
   } finally {
+    exercise2bWriting = false;
+    endProcessing();
     if (exercise2bTaskForms.get(identifier) === form) {
-      button.disabled = savedExercise2bTaskIds.has(identifier) || !exercise2bGithubConnected() || !readCurrentSurveyId();
-      updateExercise2bMicrophones(form.microphones, savedExercise2bTaskIds.has(identifier));
+      const locked = savedExercise2bTaskIds.has(identifier) && !form.editing;
+      button.disabled = locked || !canWriteExercise2bForm(form);
+      updateExercise2bMicrophones(form.microphones, locked);
     }
   }
 }
@@ -1657,12 +1763,24 @@ async function initializeExercise2bTasks() {
     button.setAttribute('aria-describedby', status.id);
     button.addEventListener('click', () => saveExercise2bTaskFromForm(identifier));
     const details = card.querySelector('details');
+    const edit = card.querySelector('[data-exercise2b-edit]');
+    const remove = card.querySelector('[data-exercise2b-delete]');
+    edit.id = `${prefix}-edit`;
+    remove.id = `${prefix}-delete`;
+    edit.addEventListener('click', () => {
+      const form = forms.get(identifier);
+      if (exercise2bTaskForms !== forms || !canWriteExercise2bForm(form) || !form.writable) return;
+      setExercise2bTaskMode(form, 'edit');
+      details.open = true;
+      fields.titleFr.focus();
+    });
+    remove.addEventListener('click', () => deleteExercise2bTaskFromForm(identifier));
     details.addEventListener('toggle', () => {
       if (details.open) return;
       if (microphones.includes(queuedExercise2bDictation)) queuedExercise2bDictation = null;
       if (microphones.includes(activeExercise2bDictation?.mic)) stopExercise2bDictation();
     });
-    forms.set(identifier, { fields, status, button, microphones });
+    forms.set(identifier, { fields, status, button, microphones, edit, remove });
     container.append(card);
   }
 
@@ -1674,30 +1792,29 @@ async function initializeExercise2bTasks() {
   updateExercise2bProgress();
   loadStatus.textContent = 'Chargement des tâches enregistrées... / Loading saved tasks...';
   let survey;
+  const endProcessing = beginExercise2bProcessing();
   try {
     survey = await getSelectedSurvey();
     const saved = await loadExistingExercise2bTasks(survey);
     if (exercise2bTaskForms !== forms) return;
+    for (const form of forms.values()) form.survey = survey;
     for (const [identifier, item] of saved) {
-      const fields = forms.get(identifier).fields;
-      const text = (term, language) => item[term]?.find(value => value['@language'] === language)?.['@value'] ?? '';
-      fields.titleFr.value = text('dcterms:title', 'fr');
-      fields.titleEn.value = text('dcterms:title', 'en');
-      fields.descriptionFr.value = text('dcterms:description', 'fr');
-      fields.descriptionEn.value = text('dcterms:description', 'en');
-      markExercise2bTaskSaved(identifier, 'Déjà enregistrée / Already saved');
+      populateExercise2bTaskFields(forms.get(identifier), item);
+      markExercise2bTaskSaved(identifier, 'Déjà enregistrée / Already saved', item);
     }
     loadStatus.textContent = '';
   } catch {
     if (exercise2bTaskForms !== forms) return;
     loadStatus.textContent = 'Impossible de charger les tâches enregistrées. / Could not load saved tasks.';
+  } finally {
+    endProcessing();
   }
   const canSave = exercise2bGithubConnected();
   auth.hidden = canSave;
   surveyRequired.hidden = !canSave || Boolean(survey);
   for (const [identifier, { button, microphones }] of forms) {
     const saved = savedExercise2bTaskIds.has(identifier);
-    button.disabled = !canSave || !survey || saved;
+    button.disabled = !canSave || !forms.get(identifier).survey || saved;
     updateExercise2bMicrophones(microphones, saved);
   }
 }
@@ -1769,6 +1886,7 @@ $('logout-cas').addEventListener('click', logoutCas);
 restoreCasSession();
 $('test-common-omeka').addEventListener('click', testCommonOmeka);
 const hasSurveyManagement = Boolean(document.querySelector?.('#survey-management'));
+$('exercise2b-processing')?.addEventListener('cancel', event => event.preventDefault());
 if (hasSurveyManagement) {
   $('survey-selection-form').addEventListener('submit', useSelectedParticipantSurvey);
   $('survey-new').addEventListener('click', toggleNewParticipantSurvey);
