@@ -262,18 +262,19 @@ function getAuthenticatedParticipantIdentity() {
 async function commonOmekaRequest(resource, { method = 'GET', params = {}, body } = {}) {
   if (!COMMON_OMEKA_RESOURCES.has(resource)) throw new Error('Unsupported common Omeka resource.');
   const writing = ['POST', 'PATCH', 'DELETE'].includes(method);
+  const checking = method === 'GET' && resource === 'items' && params.action === 'writable';
   if (method !== 'GET' && !writing) throw new Error('Unsupported common Omeka method.');
   if (writing && resource !== 'items') throw new Error('Only items can be written in common Omeka.');
   const url = new URL(COMMON_OMEKA_PROXY);
   url.searchParams.set('resource', resource);
 
   const headers = { Accept: 'application/ld+json' };
-  if (writing) {
+  if (writing || checking) {
     const token = sessionStorage.getItem(GITHUB_TOKEN_KEY);
     if (!token) throw new Error('Sign in with GitHub to write to the common Omeka database.');
     headers.Authorization = `Bearer ${token}`;
-    if (method !== 'DELETE') headers['Content-Type'] = 'application/json';
-    if (method !== 'POST') url.searchParams.set('id', String(params.id));
+    if (writing && method !== 'DELETE') headers['Content-Type'] = 'application/json';
+    if (writing && method !== 'POST') url.searchParams.set('id', String(params.id));
   }
   for (const [name, value] of Object.entries(params)) {
     if (writing || ['resource', 'key_identity', 'key_credential'].includes(name.toLowerCase()) || value === undefined || value === null) continue;
@@ -297,7 +298,7 @@ async function commonOmekaRequest(resource, { method = 'GET', params = {}, body 
   }
   if (method === 'DELETE') return;
   const data = await response.json();
-  if (writing ? !data || typeof data !== 'object' || Array.isArray(data) : !Array.isArray(data)) {
+  if (writing || checking ? !data || typeof data !== 'object' || Array.isArray(data) : !Array.isArray(data)) {
     throw new Error('The common Omeka database returned an unexpected response.');
   }
   return data;
@@ -1612,14 +1613,23 @@ function setExercise2bTaskMode(form, mode) {
   updateExercise2bMicrophones(form.microphones, saved && !editing);
 }
 
-function markExercise2bTaskSaved(identifier, message, item) {
+async function writableExercise2bItems(items) {
+  const ids = [...new Set(Array.from(items, item => String(item?.['o:id'])).filter(id => /^[1-9]\d*$/.test(id)))];
+  if (!ids.length || !exercise2bGithubConnected()) return new Set();
+  const token = sessionStorage.getItem(GITHUB_TOKEN_KEY);
+  try {
+    const { writable } = await commonOmekaRequest('items', { params: { action: 'writable', id: ids } });
+    if (sessionStorage.getItem(GITHUB_TOKEN_KEY) !== token) return new Set();
+    return new Set(ids.filter(id => (ids.length === 1 ? writable : writable?.[id]) === true));
+  } catch {
+    return new Set();
+  }
+}
+
+function markExercise2bTaskSaved(identifier, message, item, writable = false) {
   const form = exercise2bTaskForms.get(identifier);
   form.item = item ?? form.item;
-  form.writable = Boolean(form.item?.['o:id'])
-    && linksToOmekaItem(form.item['dcterms:isPartOf'], form.survey?.['o:id'])
-    && ['dcterms:isPartOf', 'artinq:porteSur'].every(term =>
-      form.item[term]?.length === 1 && omekaItemReference(form.item[term][0]) !== null)
-    && form.survey?.['artinq:hasParticipant']?.length === 1;
+  form.writable = writable;
   savedExercise2bTaskIds.add(identifier);
   setExercise2bTaskMode(form, 'saved');
   form.status.textContent = message;
@@ -1663,8 +1673,10 @@ async function deleteExercise2bTaskFromForm(identifier) {
       if (exercise2bTaskForms.get(identifier) !== form) return;
       const remaining = saved.get(identifier);
       if (remaining) {
+        const writable = await writableExercise2bItems([remaining]);
+        if (exercise2bTaskForms.get(identifier) !== form) return;
         populateExercise2bTaskFields(form, remaining);
-        markExercise2bTaskSaved(identifier, 'Déjà enregistrée / Already saved', remaining);
+        markExercise2bTaskSaved(identifier, 'Déjà enregistrée / Already saved', remaining, writable.has(String(remaining['o:id'])));
       }
     } catch {
       if (exercise2bTaskForms.get(identifier) === form) {
@@ -1703,8 +1715,10 @@ async function saveExercise2bTaskFromForm(identifier) {
     const item = form.editing
       ? await commonOmekaRequest('items', { method: 'PATCH', params: { id: form.item['o:id'] }, body: edits })
       : await createExercise2bTask({ identifier, ...edits });
+    const writable = await writableExercise2bItems([item]);
     if (exercise2bTaskForms.get(identifier) !== form) return;
-    markExercise2bTaskSaved(identifier, `Tâche ${identifier} enregistrée dans Omeka. / Task ${identifier} saved in Omeka.`, item);
+    markExercise2bTaskSaved(identifier, `Tâche ${identifier} enregistrée dans Omeka. / Task ${identifier} saved in Omeka.`,
+      item, writable.has(String(item?.['o:id'])));
     void loadSurveyProgress();
   } catch (error) {
     if (exercise2bTaskForms.get(identifier) !== form) return;
@@ -1713,8 +1727,10 @@ async function saveExercise2bTaskFromForm(identifier) {
       const saved = await loadExistingExercise2bTasks(form.survey).catch(() => null);
       const item = saved?.get(identifier);
       if (item && exercise2bTaskForms.get(identifier) === form) {
+        const writable = await writableExercise2bItems([item]);
+        if (exercise2bTaskForms.get(identifier) !== form) return;
         populateExercise2bTaskFields(form, item);
-        markExercise2bTaskSaved(identifier, 'Déjà enregistrée / Already saved', item);
+        markExercise2bTaskSaved(identifier, 'Déjà enregistrée / Already saved', item, writable.has(String(item['o:id'])));
       }
     } else if (error?.message === 'This GitHub account is not authorized to write to the common Omeka database.') {
       status.textContent = 'Ce compte GitHub n’est pas autorisé à écrire dans la base commune. / This GitHub account cannot write to the common database.';
@@ -1797,10 +1813,12 @@ async function initializeExercise2bTasks() {
     survey = await getSelectedSurvey();
     const saved = await loadExistingExercise2bTasks(survey);
     if (exercise2bTaskForms !== forms) return;
+    const writable = await writableExercise2bItems(saved.values());
+    if (exercise2bTaskForms !== forms) return;
     for (const form of forms.values()) form.survey = survey;
     for (const [identifier, item] of saved) {
       populateExercise2bTaskFields(forms.get(identifier), item);
-      markExercise2bTaskSaved(identifier, 'Déjà enregistrée / Already saved', item);
+      markExercise2bTaskSaved(identifier, 'Déjà enregistrée / Already saved', item, writable.has(String(item['o:id'])));
     }
     loadStatus.textContent = '';
   } catch {

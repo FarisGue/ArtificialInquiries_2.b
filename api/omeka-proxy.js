@@ -13,6 +13,7 @@ const ALLOWED_RESOURCES = new Set([
 const OMITTED_PARAMETERS = new Set(['resource', 'key_identity', 'key_credential']);
 const OMEKA_API_BASE = 'https://humanum-p8.fr/omk_artificialinquiries/api/';
 const MAX_ITEM_BODY_BYTES = 64 * 1024;
+const MAX_PERMISSION_ITEMS = 32;
 const METHODS = 'GET, POST, PATCH, DELETE, OPTIONS';
 const EDIT_FIELDS = {
   'dcterms:title': { fr: 'titleFr', en: 'titleEn' },
@@ -29,30 +30,29 @@ const validId = id => ['number', 'string'].includes(typeof id)
   && /^[1-9]\d*$/.test(String(id)) && Number.isSafeInteger(Number(id));
 const literalText = value => typeof value === 'string' && Boolean(value.trim());
 
-function singleValue(item, term) {
-  const values = item[term];
-  return Array.isArray(values) && values.length === 1 ? values[0] : null;
-}
-
 function linkedId(item, term) {
-  const value = singleValue(item, term);
-  return ['resource', 'resource:item'].includes(value?.type) && validId(value.value_resource_id)
-    ? value.value_resource_id : null;
+  const values = item[term];
+  if (!Array.isArray(values) || !values.length) return null;
+  const id = values[0]?.value_resource_id;
+  if (!validId(id)) return null;
+  return values.every(value => ['resource', 'resource:item'].includes(value?.type)
+    && (!value.value_resource_name || value.value_resource_name === 'items')
+    && validId(value.value_resource_id) && String(value.value_resource_id) === String(id))
+    ? id : null;
 }
 
 function matchesGithub(item, login) {
-  const account = singleValue(item, 'foaf:account');
-  const service = singleValue(item, 'foaf:accountServiceHomepage');
-  return (account?.['@value'] ?? account?.['@id']) === login
-    && (service?.['@value'] ?? service?.['@id']) === 'GitHub';
+  const matches = (term, expected) => {
+    const values = item[term];
+    return Array.isArray(values) && values.length > 0
+      && values.every(value => (value?.['@value'] ?? value?.['@id']) === expected);
+  };
+  return matches('foaf:account', login) && matches('foaf:accountServiceHomepage', 'GitHub');
 }
 
 function authenticatedReader(credentials) {
-  return async (resource, id, term) => {
-    if (!term && !validId(id)) return null;
-    const url = new URL(term ? resource : `${resource}/${id}`, OMEKA_API_BASE);
-    url.search = credentials.toString();
-    if (term) url.searchParams.set('term', term);
+  const reads = new Map();
+  async function fetchRecord(url, id, term) {
     const response = await fetch(url, {
       headers: { Accept: 'application/ld+json' },
       cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000),
@@ -63,6 +63,14 @@ function authenticatedReader(credentials) {
     if (term) return record.find(entry => entry['o:term'] === term && validId(entry['o:id']));
     if (String(record?.['o:id']) !== String(id)) throw new Error('Unexpected Omeka record');
     return record;
+  }
+  return async (resource, id, term) => {
+    if (!term && !validId(id)) return null;
+    const url = new URL(term ? resource : `${resource}/${id}`, OMEKA_API_BASE);
+    url.search = credentials.toString();
+    if (term) url.searchParams.set('term', term);
+    if (!reads.has(url.href)) reads.set(url.href, fetchRecord(url, id, term));
+    return reads.get(url.href);
   };
 }
 
@@ -83,6 +91,16 @@ async function isExercise2b(read, id) {
     && exercise['dcterms:title']?.some(value => value['@value'] === 'Exercice 2.b');
 }
 
+async function writableTask(read, id, login) {
+  const task = await read('items', id);
+  if (await classTerm(read, task) !== 'artinq:Tache') return null;
+  const [owned, exercise] = await Promise.all([
+    ownsSurvey(read, linkedId(task, 'dcterms:isPartOf'), login),
+    isExercise2b(read, linkedId(task, 'artinq:porteSur')),
+  ]);
+  return owned && exercise ? task : null;
+}
+
 async function canCreate(read, item, login) {
   const term = await classTerm(read, item);
   if (!Object.hasOwn(CREATE_FIELDS, term)) return false;
@@ -99,7 +117,7 @@ async function canCreate(read, item, login) {
     const propertyId = values[0]?.property_id;
     if ((await read('properties', propertyId))?.['o:term'] !== field) return false;
     if (RELATIONS.has(field)) {
-      return validId(linkedId(item, field)) && values[0].type === 'resource:item'
+      return values.length === 1 && validId(linkedId(item, field)) && values[0].type === 'resource:item'
         && Object.keys(values[0]).every(key => ['type', 'property_id', 'value_resource_id'].includes(key));
     }
     return values.every(value => value && value.type === 'literal' && value.property_id === propertyId
@@ -175,11 +193,16 @@ module.exports = async function omekaProxy(req, res) {
   const resource = requestUrl.searchParams.get('resource');
   const writing = req.method !== 'GET';
   const mutating = req.method === 'PATCH' || req.method === 'DELETE';
-  const id = requestUrl.searchParams.get('id');
+  const checking = !writing && requestUrl.searchParams.get('action') === 'writable';
+  const ids = requestUrl.searchParams.getAll('id');
+  const [id] = ids;
   if (writing && resource !== 'items') return sendJson(res, 400, { error: 'invalid_write_resource' });
   if (!ALLOWED_RESOURCES.has(resource)) return sendJson(res, 400, { error: 'invalid_resource' });
-  if (mutating && (!validId(id) || requestUrl.searchParams.getAll('id').length !== 1)) {
+  if (mutating && (!validId(id) || ids.length !== 1)) {
     return sendJson(res, 400, { error: 'invalid_item_id' });
+  }
+  if (checking && (resource !== 'items' || !ids.length || ids.length > MAX_PERMISSION_ITEMS || !ids.every(validId))) {
+    return sendJson(res, 400, { error: 'invalid_permission_request' });
   }
 
   const identity = process.env.OMEKA_KEY_IDENTITY?.trim();
@@ -190,7 +213,7 @@ module.exports = async function omekaProxy(req, res) {
   let token;
 
   try {
-    if (writing) {
+    if (writing || checking) {
       if (!identity || !credential) return sendJson(res, 503, { error: 'common_omeka_write_credentials_missing' });
       const writers = new Set((process.env.OMEKA_WRITE_GITHUB_USER_IDS || '').split(',').map(id => id.trim())
         .filter(id => /^[1-9][0-9]*$/.test(id)));
@@ -199,7 +222,7 @@ module.exports = async function omekaProxy(req, res) {
       token = /^Bearer ([A-Za-z0-9_]{1,512})$/i.exec(req.headers.authorization || '')?.[1];
       if (!token) return sendJson(res, 401, { error: 'github_sign_in_required' });
       let item;
-      if (req.method !== 'DELETE') {
+      if (writing && req.method !== 'DELETE') {
         if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
           return sendJson(res, 415, { error: 'json_body_required' });
         }
@@ -235,16 +258,14 @@ module.exports = async function omekaProxy(req, res) {
       target.searchParams.set('key_identity', identity);
       target.searchParams.set('key_credential', credential);
       const read = authenticatedReader(target.searchParams);
+      if (checking) {
+        const checks = await Promise.all([...new Set(ids)].map(async itemId =>
+          [itemId, Boolean(await writableTask(read, itemId, user.login))]));
+        return sendJson(res, 200, { writable: ids.length === 1 ? checks[0][1] : Object.fromEntries(checks) });
+      }
       if (mutating) {
-        const task = await read('items', id);
-        if (await classTerm(read, task) !== 'artinq:Tache') {
-          return sendJson(res, 403, { error: 'task_write_forbidden' });
-        }
-        const [owned, exercise] = await Promise.all([
-          ownsSurvey(read, linkedId(task, 'dcterms:isPartOf'), user.login),
-          isExercise2b(read, linkedId(task, 'artinq:porteSur')),
-        ]);
-        if (!owned || !exercise) return sendJson(res, 403, { error: 'task_write_forbidden' });
+        const task = await writableTask(read, id, user.login);
+        if (!task) return sendJson(res, 403, { error: 'task_write_forbidden' });
         if (req.method === 'PATCH') body = JSON.stringify(await taskPatch(read, task, item));
       } else if (!await canCreate(read, item, user.login)) {
         return sendJson(res, 403, { error: 'item_create_forbidden' });

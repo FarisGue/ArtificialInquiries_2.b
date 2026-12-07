@@ -67,6 +67,10 @@ function setup({
   create = async () => {}, dashboard = false, speech = {}, management = false,
   selected = String(refs.survey), exerciseCount = 1, confirm = () => true,
   mutate = async () => ({ ok: true }),
+  githubLogin = 'farisgue', participantLink = relation,
+  authorize = async ids => ({ ok: true, json: async () => ({
+    writable: ids.length === 1 ? true : Object.fromEntries(ids.map(id => [id, true])),
+  }) }),
 } = {}) {
   const elements = new Map(Array.from(html.matchAll(/\bid="([^"]+)"/g), ([, id]) => [id, element()]));
   const cards = [];
@@ -97,10 +101,11 @@ function setup({
   const reads = [];
   const posts = [];
   const mutations = [];
+  const permissionReads = [];
   const session = new Map();
   if (signedIn) {
     session.set('artinq.github.access-token.v1', token);
-    session.set('artinq.github.user.v1', JSON.stringify({ login: 'farisgue', avatar_url: '', html_url: '' }));
+    session.set('artinq.github.user.v1', JSON.stringify({ login: githubLogin, avatar_url: '', html_url: '' }));
     if (selected !== null) session.set(surveyKey, selected);
   }
   const surveyOptions = elements.get('survey-options');
@@ -110,11 +115,12 @@ function setup({
     return {
       'o:id': id, 'o:resource_class': { 'o:id': classIds['artinq:Enquete'] },
       'dcterms:title': [{ '@value': `Survey ${date}` }],
-      'artinq:hasParticipant': relation(participantId), 'artinq:date': [{ '@value': date }],
+      'artinq:hasParticipant': participantLink(participantId), 'artinq:date': [{ '@value': date }],
     };
   }
   const items = {
-    [classIds['artinq:Participant']]: hasParticipant ? [participant] : [],
+    [classIds['artinq:Participant']]: hasParticipant
+      ? [{ ...participant, 'foaf:account': [{ '@value': githubLogin }] }] : [],
     [classIds['artinq:Enquete']]: hasSurvey ? [
       survey(olderSurveyId, '2026-11-25'),
       survey(foreignSurveyId, '2026-12-01', refs.participant + 15),
@@ -143,6 +149,15 @@ function setup({
     async fetch(url, options) {
       assert.equal(url.origin + url.pathname, 'https://artificialinquiries-2b.vercel.app/api/omeka-proxy');
       const resource = url.searchParams.get('resource');
+      if (url.searchParams.get('action') === 'writable') {
+        assert.equal(resource, 'items');
+        assert.equal(options.method, 'GET');
+        assert.equal(options.headers.Authorization, `Bearer ${token}`);
+        assert.equal(options.body, undefined);
+        const ids = url.searchParams.getAll('id');
+        permissionReads.push(ids);
+        return authorize(ids);
+      }
       if (['PATCH', 'DELETE'].includes(options.method)) {
         assert.equal(resource, 'items');
         assert.equal(options.headers.Authorization, `Bearer ${token}`);
@@ -202,7 +217,7 @@ function setup({
   vm.runInContext('createExercise2bTask = createTaskStub;', context);
   const control = (id, suffix) => elements.get(`exercise2b-${id}-${suffix}`);
   return {
-    cards, calls, reads, posts, mutations, control, elements, session,
+    cards, calls, reads, posts, mutations, permissionReads, control, elements, session,
     surveyRows: () => surveyOptions.children,
     async chooseSurvey(id) {
       const radios = surveyOptions.children.map(label => label.children[0]);
@@ -248,6 +263,59 @@ test('loads existing K0 in read-only mode, fills its four RDF literals and repor
   assert.ok(ui.reads.length > 0);
   await ui.click('K0');
   assert.deepEqual(ui.calls, []);
+});
+
+test('reloads all four M4 fields and shows owner actions with production-shaped Omeka references', async () => {
+  const omekaLink = (id, propertyId) => [{
+    type: 'resource:item', property_id: propertyId, is_public: true,
+    '@id': `https://humanum-p8.fr/omk_artificialinquiries/api/items/${id}`,
+    value_resource_id: Number(id), value_resource_name: 'items', url: null,
+  }];
+  const task = {
+    ...taskItem('M4'),
+    '@id': `https://humanum-p8.fr/omk_artificialinquiries/api/items/${refs.task}`,
+    'dcterms:isPartOf': omekaLink(refs.survey, 33),
+    'artinq:porteSur': omekaLink(refs.exercise, 251),
+  };
+  const ui = setup({
+    githubLogin: 'FarisGue',
+    participantLink: id => omekaLink(id, 353),
+    saved: [task],
+  });
+  await ui.ready();
+  for (const [suffix, value] of Object.entries(fields)) assert.equal(ui.control('M4', suffix).value, value);
+  assert.equal(ui.control('M4', 'status').textContent, 'Déjà enregistrée / Already saved');
+  assert.equal(ui.control('M4', 'edit').hidden, false);
+  assert.equal(ui.control('M4', 'delete').hidden, false);
+  assert.deepEqual(ui.permissionReads, [[String(refs.task)]]);
+  assert.deepEqual(ui.mutations, []);
+});
+
+test('uses the proxy decision for each saved row, including equivalent duplicate RDF links', async () => {
+  const owned = taskItem('M4');
+  owned['dcterms:isPartOf'].push(...relation(refs.survey));
+  const denied = { ...taskItem('K0'), 'o:id': refs.task + 1 };
+  const ui = setup({
+    saved: [owned, denied],
+    authorize: async () => ({ ok: true, json: async () => ({
+      writable: { [refs.task]: true, [refs.task + 1]: false },
+    }) }),
+  });
+  await ui.ready();
+  assert.deepEqual(ui.permissionReads, [[String(refs.task), String(refs.task + 1)]]);
+  assert.equal(ui.control('M4', 'edit').hidden, false);
+  assert.equal(ui.control('M4', 'delete').hidden, false);
+  assert.equal(ui.control('K0', 'edit').hidden, true);
+  assert.equal(ui.control('K0', 'delete').hidden, true);
+  assert.equal(ui.control('K0', 'title-fr').readOnly, true);
+});
+
+test('keeps saved data readable with actions hidden when permission lookup fails', async () => {
+  const ui = setup({ authorize: async () => { throw new Error('Permission lookup unavailable'); } });
+  await ui.ready();
+  assert.equal(ui.control('K0', 'title-fr').value, fields['title-fr']);
+  assert.equal(ui.control('K0', 'edit').hidden, true);
+  assert.equal(ui.control('K0', 'delete').hidden, true);
 });
 
 test('opens the saved K0 fields for editing and sends exactly one PATCH while processing', async () => {
@@ -301,7 +369,10 @@ test('DELETE asks for confirmation, refreshes the task and updates the dashboard
 test('saved tasks with ambiguous survey links stay read-only and failed deletes close the overlay', async () => {
   const sharedTask = taskItem('K0');
   sharedTask['dcterms:isPartOf'].push(...relation(foreignSurveyId));
-  const readOnly = setup({ saved: [sharedTask] });
+  const readOnly = setup({
+    saved: [sharedTask],
+    authorize: async () => ({ ok: true, json: async () => ({ writable: false }) }),
+  });
   await readOnly.ready();
   assert.equal(readOnly.control('K0', 'edit').hidden, true);
   assert.equal(readOnly.control('K0', 'delete').hidden, true);

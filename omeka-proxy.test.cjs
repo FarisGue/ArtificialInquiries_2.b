@@ -216,6 +216,74 @@ test('never returns upstream failure details or successful responses reflecting 
 const edits = { titleFr: 'Revu', titleEn: 'Revised', descriptionFr: 'Texte revu', descriptionEn: 'Revised text' };
 const writes = calls => calls.filter(({ options }) => ['POST', 'PATCH', 'DELETE'].includes(options.method));
 
+test('GET writable checks the authenticated owner and exposes only the boolean', async () => {
+  const { run, calls } = setup({
+    githubLogin: 'FarisGue',
+    omekaItems: {
+      ...records,
+      400: { ...records[400], 'foaf:account': [literal(8, 'FarisGue')] },
+      412: { ...records[412], 'dcterms:identifier': [literal(4, 'M4')] },
+    },
+  });
+  const result = await run('GET', 'resource=items&action=writable&id=412', authenticated);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, { writable: true });
+  assert.equal(result.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(writes(calls), []);
+});
+
+test('GET writable denies foreign tasks, unrelated items, missing IDs and the wrong exercise', async () => {
+  const { run, calls } = setup();
+  const result = await run('GET', 'resource=items&action=writable&id=413&id=401&id=999&id=415&id=416&id=412', authenticated);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, { writable: { 413: false, 401: false, 999: false, 415: false, 416: false, 412: true } });
+  assert.equal(calls.filter(({ url }) => url.hostname === 'api.github.com').length, 1);
+  assert.equal(calls.filter(({ url }) => url.pathname.endsWith('/resource_classes/44')).length, 1);
+  assert.deepEqual(writes(calls), []);
+});
+
+test('GET writable requires a valid allowlisted GitHub account and validates item IDs', async () => {
+  const query = 'resource=items&action=writable&id=412';
+  const missing = setup();
+  assert.equal((await missing.run('GET', query)).status, 401);
+  assert.equal((await missing.run('GET', 'resource=items&action=writable&id=../412', authenticated)).status, 400);
+  assert.deepEqual(missing.calls, []);
+  for (const [options, status] of [[{ githubStatus: 401 }, 401], [{ githubId: 90 }, 403]]) {
+    const { run, calls } = setup(options);
+    assert.equal((await run('GET', query, authenticated)).status, status);
+    assert.deepEqual(calls.map(({ url }) => url.hostname), ['api.github.com']);
+  }
+});
+
+test('GET writable and PATCH accept equivalent links of either Omeka resource type', async () => {
+  const duplicate = links => [...links, { ...links[0], type: 'resource', value_resource_id: String(links[0].value_resource_id) }];
+  const { run, calls } = setup({
+    upstreamStatus: 200,
+    omekaItems: {
+      ...records,
+      401: { ...records[401], 'artinq:hasParticipant': duplicate(records[401]['artinq:hasParticipant']) },
+      412: {
+        ...records[412],
+        'dcterms:isPartOf': duplicate(records[412]['dcterms:isPartOf']),
+        'artinq:porteSur': duplicate(records[412]['artinq:porteSur']),
+      },
+    },
+  });
+  assert.deepEqual((await run('GET', 'resource=items&action=writable&id=412', authenticated)).body, { writable: true });
+  assert.equal((await run('PATCH', 'resource=items&id=412', { ...authenticated, body: edits })).status, 200);
+  assert.equal(writes(calls).length, 1);
+});
+
+test('a prior writable response cannot authorize PATCH or DELETE after ownership changes', async () => {
+  const omekaItems = { ...records };
+  const { run, calls } = setup({ omekaItems });
+  assert.deepEqual((await run('GET', 'resource=items&action=writable&id=412', authenticated)).body, { writable: true });
+  omekaItems[401] = { ...records[401], 'artinq:hasParticipant': link(7, 402) };
+  assert.equal((await run('PATCH', 'resource=items&id=412', { ...authenticated, body: edits })).status, 403);
+  assert.equal((await run('DELETE', 'resource=items&id=412', authenticated)).status, 403);
+  assert.deepEqual(writes(calls), []);
+});
+
 test('PATCH updates the existing task with its identifier, survey, exercise and other RDF values intact', async () => {
   const { run, calls } = setup({ upstreamStatus: 200 });
   const response = await run('PATCH', 'resource=items&id=412', { ...authenticated, body: edits });
