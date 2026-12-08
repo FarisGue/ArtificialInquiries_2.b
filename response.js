@@ -1354,6 +1354,19 @@ const EXERCISE_APP_LINKS = new Map([
 ]);
 let surveyProgressRequest = 0;
 
+function compareSurveyExerciseTitles(a, b) {
+  const pattern = /^exerci(?:ce|se)\s+(\d+)(?:\.([a-z]+))?$/i;
+  const left = pattern.exec(a.trim());
+  const right = pattern.exec(b.trim());
+  if (!left || !right) {
+    if (left) return -1;
+    if (right) return 1;
+    return a.localeCompare(b, 'fr', { numeric: true });
+  }
+  return Number(left[1]) - Number(right[1])
+    || (left[2] ?? '').localeCompare(right[2] ?? '', 'fr', { sensitivity: 'base' });
+}
+
 function classifySurveyExercises(exercises, items, surveyId, taskClassId) {
   const catalog = new Map();
   for (const item of exercises) {
@@ -1388,7 +1401,7 @@ function classifySurveyExercises(exercises, items, surveyId, taskClassId) {
   for (const [id, exercise] of catalog) {
     (completedIds.has(id) ? progress.completed : progress.pending).push(exercise);
   }
-  for (const group of Object.values(progress)) group.sort((a, b) => a.title.localeCompare(b.title, 'fr', { numeric: true }));
+  for (const group of Object.values(progress)) group.sort((a, b) => compareSurveyExerciseTitles(a.title, b.title));
   return progress;
 }
 

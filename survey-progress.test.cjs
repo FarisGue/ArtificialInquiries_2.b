@@ -18,7 +18,7 @@ function node(tagName) {
   };
 }
 
-function setup({ signedIn = true, hasSurvey = true, offset = 0, exerciseCount = 4, resultKind = 'valid' } = {}) {
+function setup({ signedIn = true, hasSurvey = true, offset = 0, exerciseCount = 4, resultKind = 'valid', catalogTitles } = {}) {
   const elements = new Map(Array.from(html.matchAll(/<([a-z0-9-]+)\b[^>]*\bid="([^"]+)"/g), ([, tag, id]) => [id, node(tag)]));
   const get = id => elements.get(id);
   const session = new Map();
@@ -30,7 +30,7 @@ function setup({ signedIn = true, hasSurvey = true, offset = 0, exerciseCount = 
   const participantId = 220 + offset;
   const surveyId = 320 + offset;
   if (signedIn) session.set('artinq_current_survey_id', String(surveyId));
-  const exerciseIds = Array.from({ length: exerciseCount }, (_, index) => 420 + offset + index);
+  const exerciseIds = Array.from({ length: catalogTitles?.length ?? exerciseCount }, (_, index) => 420 + offset + index);
   const classRef = id => ({ 'o:id': id });
   const participant = { 'o:id': participantId, 'o:resource_class': classRef(classIds['artinq:Participant']),
     'foaf:account': literal('farisgue'), 'foaf:accountServiceHomepage': literal('GitHub') };
@@ -39,16 +39,19 @@ function setup({ signedIn = true, hasSurvey = true, offset = 0, exerciseCount = 
     { 'o:id': surveyId + 9, 'artinq:hasParticipant': reference(participantId), 'artinq:date': literal('2026-11-29') },
   ];
   if (hasSurvey) surveys.push({ 'o:id': surveyId, 'artinq:hasParticipant': reference(participantId), 'artinq:date': literal('2026-11-30') });
-  const titles = ['Exercice 1', 'Exercice 2.b', 'Exercice 3.a', 'Exercice 8', 'Exercice 17'];
+  const titles = catalogTitles ?? ['Exercice 1', 'Exercice 2.b', 'Exercice 3.a', 'Exercice 8', 'Exercice 17'];
   const exercises = exerciseIds.map((id, index) => {
     const titlesOfItem = literal(titles[index]);
-    if (index === 1) titlesOfItem.unshift({ '@language': 'en', '@value': 'Exercise 2.b' });
+    if (!catalogTitles && index === 1) titlesOfItem.unshift({ '@language': 'en', '@value': 'Exercise 2.b' });
     return { 'o:id': id, 'o:resource_class': classRef(classIds['artinq:Exercice']), 'dcterms:title': titlesOfItem };
   });
   const k0 = { 'o:id': 520 + offset, 'o:resource_class': classRef(classIds['artinq:Tache']),
     'dcterms:identifier': literal('K0'), 'dcterms:isPartOf': reference(String(surveyId)), 'artinq:porteSur': reference(exerciseIds[1]) };
   const results = [];
   if (resultKind === 'valid') results.push(k0);
+  if (resultKind === 'all') results.push(...exerciseIds.map((id, index) => ({
+    ...k0, 'o:id': 520 + offset + index, 'artinq:porteSur': reference(id),
+  })));
   if (resultKind === 'invalid') results.push(
     { ...k0, 'o:resource_class': classRef(classIds['artinq:Participant']) },
     { ...k0, 'dcterms:isPartOf': [], 'dcterms:relation': reference(surveyId) },
@@ -119,6 +122,30 @@ test('only renders the known navigation link and keeps unconfigured titles as te
   assert.equal(known.tagName, 'a');
   assert.equal(known.href, './response.html#exercise2b-heading');
   assert.ok(ui.labels('pending').every(label => label.tagName === 'span' && label.href === undefined));
+});
+
+test('sorts the full exercise sequence naturally in both dashboard groups', async () => {
+  const expected = [
+    'Exercice 1', 'Exercise 2.a', 'Exercice 2.b', 'Exercice 3.a', 'Exercise 3.b',
+    'Exercice 4', 'Exercice 5', 'Exercise 6', 'Exercice 6.c', 'Exercice 7.b',
+    'Exercice 8', 'Exercise 9', 'Exercice 10.a', 'Exercice 11', 'Exercice 12', 'Exercice 13',
+  ];
+  const catalogTitles = [...expected].reverse();
+  for (const [resultKind, group] of [['all', 'completed'], ['none', 'pending']]) {
+    const ui = setup({ catalogTitles, resultKind });
+    await ui.ready();
+    assert.deepEqual(ui.labels(group).map(label => label.textContent), expected);
+  }
+});
+
+test('places unrecognized exercise titles after numbered exercises', async () => {
+  const ui = setup({
+    catalogTitles: ['Atelier libre', 'Exercice 13', 'Exercice bonus', 'Exercice 2.a', 'Exercise 2.b'],
+    resultKind: 'none',
+  });
+  await ui.ready();
+  assert.deepEqual(ui.labels('pending').map(label => label.textContent),
+    ['Exercice 2.a', 'Exercise 2.b', 'Exercice 13', 'Atelier libre', 'Exercice bonus']);
 });
 
 test('leaves exercises pending without qualifying results, including mismatched Exercice 2.b tasks', async () => {
