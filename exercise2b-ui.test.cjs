@@ -232,6 +232,19 @@ function setup({
   };
 }
 
+test('links to both documentation resources in new tabs with safe rel attributes', () => {
+  const block = html.match(/<section class="exercise2b-documentation"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+  assert.ok(block);
+  const links = Array.from(block.matchAll(/<a\b[^>]*>/g), match => match[0]);
+  assert.equal(links.length, 2);
+  for (const url of ['https://hal.science/hal-05327878v2', 'https://github.com/FarisGue/ArtificialInquiries_2.b']) {
+    const link = links.find(tag => tag.includes(`href="${url}"`));
+    assert.ok(link, `Missing documentation link to ${url}`);
+    assert.match(link, /\btarget="_blank"/);
+    assert.match(link, /\brel="noopener noreferrer"/);
+  }
+});
+
 test('renders exactly 32 accessible accordion rows in the official order with blank fields by default', async () => {
   const ui = setup({ saved: [] });
   await ui.ready();

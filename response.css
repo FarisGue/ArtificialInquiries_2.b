@@ -44,6 +44,13 @@
 }
 .exercise2b-instructions p { margin: 0 0 .75rem; }
 .exercise2b-instructions p:last-child { margin-bottom: 0; }
+.exercise2b-documentation {
+  margin-top: 1.25rem;
+  color: var(--exercise2b-muted);
+  font-size: .9rem;
+}
+.exercise2b-documentation h3 { margin: 0 0 .25rem; font-size: inherit; }
+.exercise2b-documentation ul { margin: 0; padding-inline-start: 1.25rem; }
 .exercise2b-list-heading {
   display: flex;
   align-items: baseline;
