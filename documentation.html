@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Guide d’utilisation et d’intégration de l’Exercice 2.b d’Artificial Inquiries.">
+  <title>Documentation — Exercice 2.b</title>
+  <link rel="stylesheet" href="./documentation.css">
+</head>
+<body>
+  <header class="page-header">
+    <a class="back-link" href="./response.html"><span aria-hidden="true">←</span> Retour à l’application / <span lang="en">Back to application</span></a>
+    <p class="affiliation">Université Paris 8 · <span lang="en">Artificial Inquiries</span></p>
+    <h1>Documentation</h1>
+    <p class="subtitle">Exercice 2.b — <span lang="en">All the Things You Could Do</span></p>
+  </header>
+
+  <main>
+    <section class="chapter" aria-labelledby="connexion">
+      <h2 id="connexion"><span class="chapter-number">01</span> Connexion et enquête</h2>
+      <div class="split">
+        <div>
+          <p>Connectez-vous avec GitHub. L’application recherche d’abord votre <code>artinq:Participant</code> par son compte (<code>foaf:account</code>) et son service (<code>foaf:accountServiceHomepage</code>). Elle réutilise le Participant existant pour éviter les doublons.</p>
+          <p>Sélectionnez une Enquête existante ou créez-en une nouvelle. L’Enquête sélectionnée sert de contexte à toutes les tâches Ex2.b.</p>
+        </div>
+        <ol class="flow" role="list" aria-label="Organisation des tâches">
+          <li>Participant</li>
+          <li>Enquête</li>
+          <li>Tâches Ex2.b</li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="chapter" aria-labelledby="exercice">
+      <h2 id="exercice"><span class="chapter-number">02</span> Exercice 2.b</h2>
+      <h3 lang="en">All the Things You Could Do</h3>
+      <p>Repérez des tâches que vous réalisez aujourd’hui sans LLM et pour lesquelles son aide serait utile. L’exercice explore l’augmentation du travail humain par une assistance ciblée. Vous gardez la responsabilité de la tâche.</p>
+      <p>L’application conserve les <strong>32 Task ID prédéfinis du Vademecum</strong> utilisés dans l’intégration. Vous rédigez vous-même le contenu de chaque tâche.</p>
+    </section>
+
+    <section class="chapter" aria-labelledby="saisie">
+      <h2 id="saisie"><span class="chapter-number">03</span> Saisie des tâches</h2>
+      <p>Ouvrez une ligne de la liste. Elle contient un <strong>Task ID</strong> prédéfini, un titre en français, un titre en anglais, une description en français et une description en anglais.</p>
+      <p>Saisissez les textes au clavier ou utilisez le micro du champ si votre navigateur prend en charge la dictée. La transcription est insérée dans le champ sélectionné, en français (<code>fr-FR</code>) ou en anglais (<code>en-US</code>).</p>
+      <p>L’application relit les tâches déjà présentes pour l’Enquête et affiche <strong>Déjà enregistrée / <span lang="en">Already saved</span></strong>. Le compteur indique le nombre de tâches enregistrées sur 32.</p>
+    </section>
+
+    <section class="chapter" aria-labelledby="crud">
+      <h2 id="crud"><span class="chapter-number">04</span> CRUD sécurisé <span class="translation" lang="en">/ Secure CRUD</span></h2>
+      <div class="split">
+        <dl class="facts">
+          <div><dt lang="en">Create</dt><dd>Créer une tâche dans l’Enquête courante.</dd></div>
+          <div><dt lang="en">Read</dt><dd>Relire les tâches existantes depuis Omeka S.</dd></div>
+          <div><dt lang="en">Update</dt><dd>Modifier le texte de la tâche existante en gardant son Task ID et ses liens.</dd></div>
+          <div><dt lang="en">Delete</dt><dd>Supprimer la tâche après confirmation.</dd></div>
+        </dl>
+        <ol class="flow" role="list" aria-label="Chaîne de contrôle de propriété">
+          <li>Tâche</li>
+          <li>Enquête</li>
+          <li>Participant</li>
+          <li>Compte GitHub</li>
+        </ol>
+      </div>
+      <p class="note">Seul le Participant propriétaire de l’Enquête peut modifier ou supprimer ses tâches. Le frontend affiche ces actions selon la réponse du proxy Vercel. <code>PATCH</code> et <code>DELETE</code> refont le contrôle de propriété côté serveur avant toute écriture Omeka.</p>
+    </section>
+
+    <section class="chapter" aria-labelledby="ex6">
+      <h2 id="ex6"><span class="chapter-number">05</span> Intégration avec Ex6</h2>
+      <p>Les tâches Ex2.b sont enregistrées dans Omeka S avec leur Enquête et leur Exercice. L’application Ex6 de Zakaria peut s’appuyer sur ces données pour récupérer les tâches produites dans Ex2.b.</p>
+      <dl class="facts">
+        <div><dt><code>artinq:Tache</code></dt><dd>Classe de l’item Omeka.</dd></div>
+        <div><dt><code>dcterms:identifier</code></dt><dd>Task ID du Vademecum.</dd></div>
+        <div><dt><code>dcterms:isPartOf</code></dt><dd>Lien vers l’Enquête courante.</dd></div>
+        <div><dt><code>artinq:porteSur</code></dt><dd>Lien vers l’Exercice 2.b.</dd></div>
+      </dl>
+    </section>
+
+    <section class="chapter" aria-labelledby="architecture">
+      <h2 id="architecture"><span class="chapter-number">06</span> Architecture technique <span class="translation" lang="en">/ Technical architecture</span></h2>
+      <div class="split">
+        <dl class="facts">
+          <div><dt>Frontend</dt><dd>HTML, CSS et JavaScript sur GitHub Pages.</dd></div>
+          <div><dt>Authentification</dt><dd>GitHub OAuth.</dd></div>
+          <div><dt>Proxy sécurisé</dt><dd>Vercel contrôle les permissions et relaie les appels à Omeka S.</dd></div>
+          <div><dt>Ressources</dt><dd>Omeka S stocke les items et leurs relations RDF.</dd></div>
+          <div><dt>Secrets Omeka</dt><dd>Les clés du proxy sont conservées dans les variables d’environnement de Vercel, hors du navigateur et du dépôt GitHub.</dd></div>
+          <div><dt>Tests automatisés</dt><dd>La suite Node.js couvre l’interface et le proxy avec des réponses simulées.</dd></div>
+        </dl>
+        <ol class="flow" role="list" aria-label="Flux de connexion et d’accès aux données">
+          <li>Navigateur</li>
+          <li>GitHub OAuth</li>
+          <li>Application Ex2.b</li>
+          <li>Proxy Vercel</li>
+          <li>Omeka S</li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="chapter" aria-labelledby="parcours">
+      <h2 id="parcours"><span class="chapter-number">07</span> Parcours de l’enquête <span class="translation" lang="en">/ Survey progress</span></h2>
+      <p>Le tableau de bord répartit les exercices de l’Enquête entre <strong>Fait / <span lang="en">Completed</span></strong> et <strong>À faire / <span lang="en">To do</span></strong>. Ex2.b passe à <em>Fait</em> dès qu’une tâche valide est enregistrée pour cette Enquête.</p>
+      <p>Chaque groupe suit l’ordre des numéros puis des suffixes, par exemple 1, 2.a, 2.b, 3.a, 3.b, …, 10.a, 11, 12, 13.</p>
+    </section>
+
+    <section class="chapter" aria-labelledby="ressources">
+      <h2 id="ressources"><span class="chapter-number">08</span> Ressources et références</h2>
+      <ul class="resources">
+        <li><a href="https://FarisGue.github.io/ArtificialInquiries_2.b/response.html">Application Ex2.b</a></li>
+        <li><a href="https://github.com/FarisGue/ArtificialInquiries_2.b" target="_blank" rel="noopener noreferrer">Dépôt GitHub</a></li>
+        <li><a href="https://hal.science/hal-05327878v2" target="_blank" rel="noopener noreferrer" lang="en">Vademecum Artificial Inquiries</a></li>
+        <li><a href="https://humanum-p8.fr/omk_artificialinquiries" target="_blank" rel="noopener noreferrer">Omeka S Artificial Inquiries</a></li>
+        <li><a href="https://omeka.org/s/docs/" target="_blank" rel="noopener noreferrer">Documentation officielle Omeka S</a></li>
+      </ul>
+      <h3>Intégration</h3>
+      <p><a href="https://artinq.alwaysdata.net/omeka-s-cloud/response.html" target="_blank" rel="noopener noreferrer">Ex6 — application de Zakaria</a><br>
+        Application externe utilisée pour vérifier l’intégration Ex2.b → Ex6.</p>
+    </section>
+  </main>
+</body>
+</html>

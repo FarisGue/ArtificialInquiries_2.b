@@ -232,14 +232,47 @@ function setup({
   };
 }
 
-test('links to both documentation resources in new tabs with safe rel attributes', () => {
+test('links to the project guide in the same tab and keeps the Vademecum link secure', () => {
   const block = html.match(/<section class="exercise2b-documentation"[^>]*>([\s\S]*?)<\/section>/)?.[1];
   assert.ok(block);
   const links = Array.from(block.matchAll(/<a\b[^>]*>/g), match => match[0]);
   assert.equal(links.length, 2);
-  for (const url of ['https://hal.science/hal-05327878v2', 'https://github.com/FarisGue/ArtificialInquiries_2.b']) {
-    const link = links.find(tag => tag.includes(`href="${url}"`));
-    assert.ok(link, `Missing documentation link to ${url}`);
+  const project = links.find(tag => tag.includes('href="./documentation.html"'));
+  assert.ok(project);
+  assert.doesNotMatch(project, /\btarget=/);
+  const vademecum = links.find(tag => tag.includes('href="https://hal.science/hal-05327878v2"'));
+  assert.ok(vademecum);
+  assert.match(vademecum, /\btarget="_blank"/);
+  assert.match(vademecum, /\brel="noopener noreferrer"/);
+});
+
+test('serves a static guide with chapters 01 to 08 and a same-tab return link', () => {
+  const documentation = fs.readFileSync(`${__dirname}/documentation.html`, 'utf8');
+  const numbers = Array.from(documentation.matchAll(/<h2\b[^>]*><span class="chapter-number">(\d+)<\/span>/g), match => match[1]);
+  assert.deepEqual(numbers, ['01', '02', '03', '04', '05', '06', '07', '08']);
+  const back = documentation.match(/<a\b[^>]*href="\.\/response\.html"[^>]*>/)?.[0];
+  assert.ok(back);
+  assert.doesNotMatch(back, /\btarget=/);
+  assert.doesNotMatch(documentation, /<script\b|\sonclick=|<form\b/i);
+});
+
+test('opens only external guide resources in new tabs with safe rel attributes', () => {
+  const documentation = fs.readFileSync(`${__dirname}/documentation.html`, 'utf8');
+  const links = Array.from(documentation.matchAll(/<a\b[^>]*href="(https:\/\/[^"]+)"[^>]*>/g));
+  const app = 'https://FarisGue.github.io/ArtificialInquiries_2.b/response.html';
+  assert.deepEqual(links.map(match => match[1]), [
+    app,
+    'https://github.com/FarisGue/ArtificialInquiries_2.b',
+    'https://hal.science/hal-05327878v2',
+    'https://humanum-p8.fr/omk_artificialinquiries',
+    'https://omeka.org/s/docs/',
+    'https://artinq.alwaysdata.net/omeka-s-cloud/response.html',
+  ]);
+  for (const [link, url] of links) {
+    if (url === app) {
+      assert.doesNotMatch(link, /\btarget=/);
+      continue;
+    }
     assert.match(link, /\btarget="_blank"/);
     assert.match(link, /\brel="noopener noreferrer"/);
   }
